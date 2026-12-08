@@ -89,21 +89,92 @@ export const TrackerBadge = ({ domain }: { domain: string }) => {
     );
 };
 
+export const DeviceTypeIcon = ({ deviceType }: { deviceType?: string }) => {
+    switch (deviceType) {
+        case 'phone':
+        case 'tablet':
+            return (
+                <svg className="mobile-client-card__wifi-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="6" y="2" width="12" height="20" rx="2" ry="2" />
+                    <line x1="12" y1="18" x2="12.01" y2="18" />
+                </svg>
+            );
+        case 'laptop':
+        case 'desktop':
+            return (
+                <svg className="mobile-client-card__wifi-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="3" y="4" width="18" height="12" rx="2" />
+                    <line x1="2" y1="20" x2="22" y2="20" />
+                </svg>
+            );
+        case 'router':
+            return (
+                <svg className="mobile-client-card__wifi-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="3" y="13" width="18" height="7" rx="2" />
+                    <path d="M8.5 9a5 5 0 0 1 7 0" />
+                    <path d="M5.5 6a9 9 0 0 1 13 0" />
+                    <line x1="7" y1="16.5" x2="7.01" y2="16.5" />
+                </svg>
+            );
+        case 'tv':
+        case 'console':
+            return (
+                <svg className="mobile-client-card__wifi-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="2" y="4" width="20" height="14" rx="2" />
+                    <line x1="8" y1="21" x2="16" y2="21" />
+                </svg>
+            );
+        case 'nas':
+        case 'server':
+        case 'vm':
+            return (
+                <svg className="mobile-client-card__wifi-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="3" y="3" width="18" height="7" rx="1.5" />
+                    <rect x="3" y="14" width="18" height="7" rx="1.5" />
+                    <line x1="7" y1="6.5" x2="7.01" y2="6.5" />
+                    <line x1="7" y1="17.5" x2="7.01" y2="17.5" />
+                </svg>
+            );
+        case 'iot':
+            return (
+                <svg className="mobile-client-card__wifi-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="5" y="5" width="14" height="14" rx="2" />
+                    <rect x="9" y="9" width="6" height="6" />
+                </svg>
+            );
+        default:
+            return <WifiClientIcon />;
+    }
+};
+
 export const getClientSubtitleText = (info: any): string => {
     if (!info || typeof info !== 'object') {
         return 'N/A';
     }
 
+    const parts: string[] = [];
     if (info.name) {
-        return info.name;
+        parts.push(info.name);
+    }
+    if (info.vendor) {
+        parts.push(info.vendor);
+    } else if (info.randomized_mac) {
+        parts.push('Private MAC');
+    }
+    if (info.mac && !info.vendor) {
+        parts.push(info.mac);
+    } else if (info.mac && info.vendor && !info.name) {
+        parts.push(info.mac);
     }
 
     const whoisInfo = info.whois_info ? normalizeWhois(info.whois_info) : null;
     if (whoisInfo) {
-        const parts = Object.values(whoisInfo).filter(Boolean);
-        if (parts.length > 0) {
-            return parts.join(' · ');
-        }
+        const whoisParts = Object.values(whoisInfo).filter(Boolean) as string[];
+        parts.push(...whoisParts);
+    }
+
+    if (parts.length > 0) {
+        return parts.join(' · ');
     }
 
     return 'N/A';
@@ -113,6 +184,7 @@ export interface MobileStatRowItem {
     key: string;
     label: string;
     valueNode: React.ReactNode;
+    subtitleNode?: React.ReactNode;
     percent?: number;
     barColor?: string;
     valueColor?: string;
@@ -153,6 +225,8 @@ export const MobileStatsList = ({
                                 {item.valueNode}
                             </div>
                         </div>
+
+                        {item.subtitleNode && <div className="mobile-stat-item__subtitle">{item.subtitleNode}</div>}
 
                         {typeof item.percent === 'number' && (
                             <div className="mobile-stat-item__bar-track">

@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
+import { useTranslation } from 'react-i18next';
 import debounce from 'lodash/debounce';
 
 import * as actionCreators from '../../actions/install';
@@ -30,6 +31,7 @@ const ShieldLogoIcon = () => (
 );
 
 export const Setup = () => {
+    const { t } = useTranslation();
     const dispatch = useDispatch();
 
     const install = useSelector((state: InstallState) => state.install);
@@ -147,14 +149,14 @@ export const Setup = () => {
 
                 <footer className="setup__footer">
                     <span>
-                        Copyright &copy; {new Date().getFullYear()}{' '}
+                        {t('footer_copyright', 'Copyright © {{year}}', { year: new Date().getFullYear() })}{' '}
                         <a
                             target="_blank"
                             rel="noopener noreferrer"
                             href="https://link.adtidy.org/forward.html?action=home&from=ui&app=home">
                             AdGuard
                         </a>
-                        {' '}&ndash; Customize by{' '}
+                        {' '}&ndash; {t('footer_customized_by', 'Customized by')}{' '}
                         <a
                             target="_blank"
                             rel="noopener noreferrer"

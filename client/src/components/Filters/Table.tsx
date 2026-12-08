@@ -101,8 +101,10 @@ class Table extends Component<TableProps> {
             id: 'select',
             Header: this.renderSelectHeader,
             Cell: this.renderSelectCheckbox,
-            width: 50,
+            width: 40,
+            minWidth: 40,
             className: 'text-center',
+            headerClassName: 'text-center',
             resizable: false,
             sortable: false,
         };
@@ -112,27 +114,36 @@ class Table extends Component<TableProps> {
                 Header: <Trans>enabled_table_header</Trans>,
                 accessor: 'enabled',
                 Cell: this.renderToggle,
-                width: 90,
+                width: 82,
+                minWidth: 82,
                 className: 'text-center',
+                headerClassName: 'text-center',
                 resizable: false,
             },
             {
                 Header: <Trans>name_table_header</Trans>,
                 accessor: 'name',
-                minWidth: 120,
+                minWidth: 145,
                 Cell: CellWrap,
             },
             {
                 Header: <Trans>list_url_table_header</Trans>,
                 accessor: 'url',
-                minWidth: 120,
+                minWidth: 140,
                 // eslint-disable-next-line react/prop-types
                 Cell: ({ value }: any) => (
-                    <div className="logs__row">
+                    <div className="logs__row o-hidden">
                         {isValidAbsolutePath(value) ? (
-                            value
+                            <span className="logs__text" title={value}>
+                                {value}
+                            </span>
                         ) : (
-                            <a href={value} target="_blank" rel="noopener noreferrer" className="link logs__text">
+                            <a
+                                href={value}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="link logs__text"
+                                title={value}>
                                 {value}
                             </a>
                         )}
@@ -143,21 +154,29 @@ class Table extends Component<TableProps> {
                 Header: <Trans>rules_count_table_header</Trans>,
                 accessor: 'rulesCount',
                 className: 'text-center',
-                minWidth: 80,
-                Cell: (props: any) => props.value.toLocaleString(),
+                headerClassName: 'text-center',
+                width: 90,
+                minWidth: 88,
+                Cell: (props: any) => (
+                    <span className="font-weight-semibold">{props.value.toLocaleString()}</span>
+                ),
             },
             {
                 Header: <Trans>last_time_updated_table_header</Trans>,
                 accessor: 'lastUpdated',
                 className: 'text-center',
-                minWidth: 140,
+                headerClassName: 'text-center',
+                width: 136,
+                minWidth: 130,
                 Cell: this.getDateCell,
             },
             {
                 Header: <Trans>actions_table_header</Trans>,
                 accessor: 'actions',
                 className: 'text-center',
-                width: 120,
+                headerClassName: 'text-center',
+                width: 86,
+                minWidth: 86,
                 sortable: false,
                 resizable: false,
                 Cell: (row: any) => {
@@ -210,6 +229,7 @@ class Table extends Component<TableProps> {
             <ReactTable
                 data={filters}
                 columns={this.getColumns()}
+                className="-highlight card-table-overflow"
                 showPagination
                 defaultPageSize={LocalStorageHelper.getItem(localStorageKey) || 10}
                 onPageSizeChange={(size: any) => LocalStorageHelper.setItem(localStorageKey, size)}

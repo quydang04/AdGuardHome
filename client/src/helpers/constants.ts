@@ -159,6 +159,7 @@ export const SETTINGS_URLS = {
     settings: '/settings',
     clients: '/clients',
     notifications: '/notifications',
+    sync: '/sync',
 };
 
 export const FILTERS_URLS = {

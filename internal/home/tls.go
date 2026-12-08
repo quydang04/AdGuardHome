@@ -811,6 +811,8 @@ func (m *tlsManager) validateTLSSettingsWithPorts(
 		tlsConf = *m.extTLSConf
 	}
 
+	serveHTTP3 := m.web != nil && m.web.conf != nil && m.web.conf.serveHTTP3
+
 	err = validatePorts(
 		tcpPort(webAPIPort),
 		tcpPort(setts.PortHTTPS),
@@ -818,6 +820,7 @@ func (m *tlsManager) validateTLSSettingsWithPorts(
 		tcpPort(setts.PortDNSCrypt),
 		udpPort(plainDNSPort),
 		udpPort(setts.PortDNSOverQUIC),
+		serveHTTP3,
 	)
 	if err != nil {
 		// Don't wrap the error because it's informative enough as is.
@@ -825,14 +828,15 @@ func (m *tlsManager) validateTLSSettingsWithPorts(
 	}
 
 	// Don't wrap the error because it's informative enough as is.
-	return m.checkPortAvailability(tlsConf, setts.tlsConfigSettings, webAPIAddr)
+	return m.checkPortAvailability(tlsConf, setts.tlsConfigSettings, webAPIAddr, serveHTTP3)
 }
 
 // validatePorts validates the uniqueness of TCP and UDP ports for AdGuard Home
 // DNS protocols.
 func validatePorts(
-	bindPort, dohPort, dotPort, dnscryptTCPPort tcpPort,
+	bindPort, dohPort, dotPort, dnscryptPort tcpPort,
 	dnsPort, doqPort udpPort,
+	serveHTTP3 bool,
 ) (err error) {
 	tcpPorts := aghalg.UniqChecker[tcpPort]{}
 	addPorts(
@@ -840,7 +844,7 @@ func validatePorts(
 		bindPort,
 		dohPort,
 		dotPort,
-		dnscryptTCPPort,
+		dnscryptPort,
 		tcpPort(dnsPort),
 	)
 
@@ -850,7 +854,11 @@ func validatePorts(
 	}
 
 	udpPorts := aghalg.UniqChecker[udpPort]{}
-	addPorts(udpPorts, dnsPort, doqPort)
+	addPorts(udpPorts, dnsPort, doqPort, udpPort(dnscryptPort))
+
+	if serveHTTP3 {
+		addPorts(udpPorts, udpPort(dohPort))
+	}
 
 	err = udpPorts.Validate()
 	if err != nil {
@@ -900,18 +908,25 @@ func (m *tlsManager) validateCertChain(
 	return nil
 }
 
+// bindingCheck represents a single network protocol binding check.
+type bindingCheck struct {
+	network  string
+	proto    string
+	currPort uint16
+	newPort  uint16
+}
+
 // checkPortAvailability checks [tlsConfigSettings.PortHTTPS],
 // [tlsConfigSettings.PortDNSOverTLS], and [tlsConfigSettings.PortDNSOverQUIC]
 // are available for use.  It checks the current configuration and, if needed,
 // attempts to bind to the port.  The function returns human-readable error
 // messages for the frontend.  This is best-effort check to prevent an "address
 // already in use" error.
-//
-// TODO(a.garipov): Adapt for HTTP/3.
 func (m *tlsManager) checkPortAvailability(
 	currConf tlsConfigSettings,
 	newConf tlsConfigSettings,
 	addr netip.Addr,
+	useHTTP3 bool,
 ) (err error) {
 	const (
 		networkTCP = "tcp"
@@ -922,12 +937,7 @@ func (m *tlsManager) checkPortAvailability(
 		protoDoQ   = "DNS-over-QUIC"
 	)
 
-	needBindingCheck := []struct {
-		network  string
-		proto    string
-		currPort uint16
-		newPort  uint16
-	}{{
+	needBindingCheck := []bindingCheck{{
 		network:  networkTCP,
 		proto:    protoHTTPS,
 		currPort: currConf.PortHTTPS,
@@ -943,6 +953,17 @@ func (m *tlsManager) checkPortAvailability(
 		currPort: currConf.PortDNSOverQUIC,
 		newPort:  newConf.PortDNSOverQUIC,
 	}}
+
+	if useHTTP3 {
+		http3Check := bindingCheck{
+			network:  networkUDP,
+			proto:    protoHTTPS,
+			currPort: currConf.PortHTTPS,
+			newPort:  newConf.PortHTTPS,
+		}
+
+		needBindingCheck = append(needBindingCheck, http3Check)
+	}
 
 	var errs []error
 	for _, v := range needBindingCheck {

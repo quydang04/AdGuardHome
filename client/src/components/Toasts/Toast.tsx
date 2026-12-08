@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { Trans } from 'react-i18next';
 import { useDispatch } from 'react-redux';
 import { TOAST_TIMEOUTS } from '../../helpers/constants';
@@ -10,24 +10,35 @@ interface ToastProps {
     message: string;
     type: string;
     options?: object;
+    updatedAt?: number;
 }
 
-const Toast = ({ id, message, type, options }: ToastProps) => {
+const Toast = ({ id, message, type, options, updatedAt }: ToastProps) => {
     const dispatch = useDispatch();
-    const [timerId, setTimerId] = useState(null);
+    const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-    const clearRemoveToastTimeout = () => clearTimeout(timerId);
-    const removeCurrentToast = () => dispatch(removeToast(id));
-    const setRemoveToastTimeout = () => {
+    const clearRemoveToastTimeout = useCallback(() => {
+        if (timerRef.current !== null) {
+            clearTimeout(timerRef.current);
+            timerRef.current = null;
+        }
+    }, []);
+
+    const removeCurrentToast = useCallback(() => {
+        clearRemoveToastTimeout();
+        dispatch(removeToast(id));
+    }, [clearRemoveToastTimeout, dispatch, id]);
+
+    const setRemoveToastTimeout = useCallback(() => {
+        clearRemoveToastTimeout();
         const timeout = TOAST_TIMEOUTS[type] || 5000;
-        const timerId = setTimeout(removeCurrentToast, timeout);
-
-        setTimerId(timerId);
-    };
+        timerRef.current = setTimeout(removeCurrentToast, timeout);
+    }, [clearRemoveToastTimeout, removeCurrentToast, type]);
 
     useEffect(() => {
         setRemoveToastTimeout();
-    }, []);
+        return () => clearRemoveToastTimeout();
+    }, [clearRemoveToastTimeout, setRemoveToastTimeout, updatedAt]);
 
     return (
         <div
@@ -36,15 +47,15 @@ const Toast = ({ id, message, type, options }: ToastProps) => {
             onMouseOut={setRemoveToastTimeout}>
             <span className="toast__icon" aria-hidden="true">
                 {type === 'success' && (
-                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2">
-                        <path d="M5 13l4 4L19 7" />
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                        <polyline points="20 6 9 17 4 12" />
                     </svg>
                 )}
                 {type !== 'success' && (
-                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                         <circle cx="12" cy="12" r="10" />
-                        <path d="M12 8v4" />
-                        <path d="M12 16h.01" />
+                        <line x1="12" y1="8" x2="12" y2="12" />
+                        <line x1="12" y1="16" x2="12.01" y2="16" />
                     </svg>
                 )}
             </span>
@@ -52,18 +63,16 @@ const Toast = ({ id, message, type, options }: ToastProps) => {
                 <Trans i18nKey={message} {...options} />
             </p>
 
-            <button className="toast__dismiss" onClick={removeCurrentToast}>
+            <button type="button" className="toast__dismiss" onClick={removeCurrentToast}>
                 <svg
-                    stroke="#fff"
                     fill="none"
-                    width="20"
-                    height="20"
+                    width="14"
+                    height="14"
+                    stroke="currentColor"
                     strokeWidth="2"
-                    viewBox="0 0 24 24"
-                    xmlns="http://www.w3.org/2000/svg">
-                    <path d="m18 6-12 12" />
-
-                    <path d="m6 6 12 12" />
+                    strokeLinecap="round"
+                    viewBox="0 0 24 24">
+                    <path d="M18 6L6 18M6 6l12 12" />
                 </svg>
             </button>
         </div>

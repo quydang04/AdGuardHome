@@ -790,6 +790,72 @@ class Api {
         return this.makeRequest(path, method, { data });
     }
 
+    // Upstream PoP / GeoIP metadata
+    UPSTREAMS_INFO = { path: 'upstreams/info', method: 'POST' };
+
+    getUpstreamsInfo(upstreams: string[]) {
+        const { path, method } = this.UPSTREAMS_INFO;
+
+        return this.makeRequest(path, method, { data: { upstreams } });
+    }
+
+    // Cluster Sync (extended adguardhome-sync)
+    SYNC_STATUS = { path: 'sync/status', method: 'GET' };
+
+    SYNC_CONFIG = { path: 'sync/config', method: 'PUT' };
+
+    SYNC_RUN = { path: 'sync/run', method: 'POST' };
+
+    SYNC_TEST = { path: 'sync/test', method: 'POST' };
+
+    SYNC_PAIR = { path: 'sync/pair', method: 'POST' };
+
+    SYNC_UNPAIR = { path: 'sync/unpair', method: 'POST' };
+
+    SYNC_HISTORY_DELETE = { path: 'sync/history', method: 'DELETE' };
+
+    getSyncStatus() {
+        const { path, method } = this.SYNC_STATUS;
+
+        return this.makeRequest(path, method);
+    }
+
+    setSyncConfig(data: any) {
+        const { path, method } = this.SYNC_CONFIG;
+
+        return this.makeRequest(path, method, { data });
+    }
+
+    runSync(replica_id?: string) {
+        const { path, method } = this.SYNC_RUN;
+
+        return this.makeRequest(path, method, { data: replica_id ? { replica_id } : {} });
+    }
+
+    testSyncReplica(replica: any) {
+        const { path, method } = this.SYNC_TEST;
+
+        return this.makeRequest(path, method, { data: replica });
+    }
+
+    pairSyncReplica(replica_id: string) {
+        const { path, method } = this.SYNC_PAIR;
+
+        return this.makeRequest(path, method, { data: { replica_id } });
+    }
+
+    unpairSyncReplica(data: { replica_id?: string; peer_node_id?: string; peer_url?: string }) {
+        const { path, method } = this.SYNC_UNPAIR;
+
+        return this.makeRequest(path, method, { data });
+    }
+
+    clearSyncHistory(target?: { timestamp?: string; replica_id?: string }) {
+        const { path, method } = this.SYNC_HISTORY_DELETE;
+
+        return this.makeRequest(path, method, target ? { data: target } : {});
+    }
+
     // DNS config
     GET_DNS_CONFIG = { path: 'dns_info', method: 'GET' };
 

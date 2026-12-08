@@ -103,6 +103,11 @@
     margin-bottom: 24px;
 }
 
+.schedule__timezone--inline {
+    max-width: 380px;
+    margin-bottom: 18px;
+}
+
 .schedule__current-timezone {
     margin-bottom: 16px;
 }

@@ -145,6 +145,7 @@ type configuration struct {
 	Stats         statsConfig         `yaml:"statistics"`
 	Notifications notificationsConfig `yaml:"notifications"`
 	ACME          *acmeConfig         `yaml:"acme"`
+	Sync          syncConfig          `yaml:"sync"`
 
 	// Filters reflects the filters from [filtering.Config].  It's cloned to the
 	// config used in the filtering module at the startup.  Afterwards it's
@@ -516,6 +517,8 @@ func (c *configuration) normalize() {
 	} else {
 		c.ACME.applyDefaults()
 	}
+
+	c.Sync.applyDefaults()
 }
 
 // acmeConfig configures automatic issuance and renewal of TLS certificates
@@ -697,6 +700,7 @@ var config = &configuration{
 	Notifications: notificationsConfig{
 		Telegram: defaultTelegramConfig(),
 	},
+	Sync: defaultSyncConfig(),
 	// NOTE: Keep these parameters in sync with the one put into
 	// client/src/helpers/filters/filters.ts by scripts/vetted-filters.
 	//
@@ -970,7 +974,11 @@ func validateConfig(ctx context.Context, l *slog.Logger, fileData []byte) (err e
 
 		// TODO(e.burkov):  Consider adding a udpPort with the same value when
 		// we add support for HTTP/3 for web admin interface.
-		addPorts(udpPorts, udpPort(config.TLS.PortDNSOverQUIC))
+		addPorts(udpPorts, udpPort(config.TLS.PortDNSOverQUIC), udpPort(config.TLS.PortDNSCrypt))
+
+		if config.DNS.ServeHTTP3 {
+			addPorts(udpPorts, udpPort(config.TLS.PortHTTPS))
+		}
 	}
 
 	if err = tcpPorts.Validate(); err != nil {
@@ -1177,6 +1185,8 @@ func (cm *defaultConfigModifier) Apply(ctx context.Context) {
 	err := cm.config.write(ctx, cm.logger, cm.tlsMgr, cm.auth, cm.workDir, cm.confPath)
 	if err != nil {
 		cm.logger.ErrorContext(ctx, "writing config", slogutil.KeyError, err)
+	} else if globalContext.syncMgr != nil {
+		globalContext.syncMgr.NotifyConfigChanged()
 	}
 }
 

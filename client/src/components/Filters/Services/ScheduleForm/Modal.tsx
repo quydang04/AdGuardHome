@@ -30,9 +30,7 @@ export const Modal = ({ isOpen, currentDay, schedule, onClose, onSubmit }: Modal
     const [t] = useTranslation();
 
     const intialTimezone =
-        schedule.time_zone === LOCAL_TIMEZONE_VALUE
-            ? Intl.DateTimeFormat().resolvedOptions().timeZone
-            : schedule.time_zone;
+        schedule?.time_zone || Intl.DateTimeFormat().resolvedOptions().timeZone || LOCAL_TIMEZONE_VALUE;
 
     const [timezone, setTimezone] = useState(intialTimezone);
     const [days, setDays] = useState<Set<string>>(new Set());

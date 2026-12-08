@@ -29,6 +29,7 @@ import (
 	"github.com/AdguardTeam/golibs/stringutil"
 	"github.com/AdguardTeam/golibs/timeutil"
 	"github.com/AdguardTeam/golibs/validate"
+	"github.com/c2h5oh/datasize"
 )
 
 // Config represents the DNS filtering configuration of AdGuard Home.  The zero
@@ -438,7 +439,7 @@ func prepareCacheConfig(
 	maxTTL uint32,
 ) (prepared *proxy.Config, err error) {
 	if isEnabled {
-		cacheSize := int(size)
+		cacheSize := datasize.ByteSize(size)
 		err = validate.Positive("cache_size", cacheSize)
 		if err != nil {
 			return nil, fmt.Errorf("cache_enabled is true: %w", err)
@@ -475,11 +476,11 @@ func parseBogusNXDOMAIN(confBogusNXDOMAIN []string) (subnets []netip.Prefix, err
 // is configured
 func (s *Server) initDefaultSettings() {
 	if len(s.conf.UpstreamDNS) == 0 {
-		s.conf.UpstreamDNS = defaultDNS
+		s.conf.UpstreamDNS = defaultDNSUpstream
 	}
 
 	if len(s.conf.BootstrapDNS) == 0 {
-		s.conf.BootstrapDNS = defaultBootstrap
+		s.conf.BootstrapDNS = defaultDNSBootstrap
 	}
 
 	if s.conf.UDPListenAddrs == nil {

@@ -7,6 +7,7 @@ import { getFullDayName, getShortDayName } from './helpers';
 import { LOCAL_TIMEZONE_VALUE } from '../../../../helpers/constants';
 
 import { TimePeriod } from './TimePeriod';
+import { Timezone } from './Timezone';
 import './styles.css';
 
 interface ScheduleFormProps {
@@ -55,11 +56,18 @@ export const ScheduleForm = ({ schedule, onScheduleSubmit, clientForm }: Schedul
         onModalOpen();
     };
 
+    const currentTimezone = schedule?.time_zone || LOCAL_TIMEZONE_VALUE;
+
+    const handleTimezoneChange = (nextTimezone: string) => {
+        onScheduleSubmit({
+            ...(schedule || {}),
+            time_zone: nextTimezone,
+        });
+    };
+
     return (
         <div>
-            <div className="schedule__current-timezone">
-                {t('schedule_current_timezone', { value: schedule?.time_zone || LOCAL_TIMEZONE_VALUE })}
-            </div>
+            <Timezone timezone={currentTimezone} setTimezone={handleTimezoneChange} compact />
 
             <div className="schedule__rows">
                 {filteredScheduleKeys.map((day) => {
@@ -93,7 +101,7 @@ export const ScheduleForm = ({ schedule, onScheduleSubmit, clientForm }: Schedul
                                     className="btn btn-icon btn-outline-secondary btn-sm schedule__button"
                                     title={t('delete_table_action')}
                                     onClick={() => onDelete(day)}>
-                                    <svg className="icons">
+                                    <svg className="icons icon12">
                                         <use xlinkHref="#delete" />
                                     </svg>
                                 </button>

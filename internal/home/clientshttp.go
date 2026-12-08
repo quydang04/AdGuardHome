@@ -41,7 +41,11 @@ type clientJSON struct {
 	// Schedule is blocked services schedule for every day of the week.
 	Schedule *schedule.Weekly `json:"blocked_services_schedule"`
 
-	Name string `json:"name"`
+	Name       string `json:"name"`
+	MAC        string `json:"mac,omitempty"`
+	Vendor     string `json:"vendor,omitempty"`
+	Source     string `json:"source,omitempty"`
+	DeviceType string `json:"device_type,omitempty"`
 
 	// BlockedServices is the names of blocked services.
 	BlockedServices []string `json:"blocked_services"`
@@ -56,6 +60,7 @@ type clientJSON struct {
 	SafeSearchEnabled        bool `json:"safesearch_enabled"`
 	UseGlobalBlockedServices bool `json:"use_global_blocked_services"`
 	UseGlobalSettings        bool `json:"use_global_settings"`
+	RandomizedMAC            bool `json:"randomized_mac,omitempty"`
 
 	IgnoreQueryLog   aghalg.NullBool `json:"ignore_querylog"`
 	IgnoreStatistics aghalg.NullBool `json:"ignore_statistics"`
@@ -68,9 +73,13 @@ type clientJSON struct {
 type runtimeClientJSON struct {
 	WHOIS *whois.Info `json:"whois_info"`
 
-	IP     netip.Addr    `json:"ip"`
-	Name   string        `json:"name"`
-	Source client.Source `json:"source"`
+	IP            netip.Addr    `json:"ip"`
+	Name          string        `json:"name"`
+	Source        client.Source `json:"source"`
+	MAC           string        `json:"mac,omitempty"`
+	Vendor        string        `json:"vendor,omitempty"`
+	DeviceType    string        `json:"device_type,omitempty"`
+	RandomizedMAC bool          `json:"randomized_mac,omitempty"`
 }
 
 // clientListJSON contains lists of persistent clients, runtime clients and also
@@ -111,11 +120,20 @@ func (clients *clientsContainer) handleGetClients(w http.ResponseWriter, r *http
 
 	clients.storage.RangeRuntime(func(rc *client.Runtime) (cont bool) {
 		src, host := rc.Info()
+		var mac string
+		if hw := rc.MAC(); len(hw) > 0 {
+			mac = hw.String()
+		}
+		vendor := rc.Vendor()
 		cj := runtimeClientJSON{
-			WHOIS:  whoisOrEmpty(rc),
-			Name:   host,
-			Source: src,
-			IP:     rc.Addr(),
+			WHOIS:         whoisOrEmpty(rc),
+			Name:          host,
+			Source:        src,
+			IP:            rc.Addr(),
+			MAC:           mac,
+			Vendor:        vendor,
+			RandomizedMAC: rc.IsRandomizedMAC(),
+			DeviceType:    client.InferDeviceType(host, vendor),
 		}
 
 		data.RuntimeClients = append(data.RuntimeClients, cj)
@@ -509,6 +527,27 @@ func (clients *clientsContainer) findClient(
 		cj.DisallowedRule = &rule
 	}
 
+	cj.Source = "persistent"
+	if len(c.MACs) > 0 {
+		cj.MAC = c.MACs[0].String()
+		cj.Vendor, cj.RandomizedMAC = client.LookupMACVendor(c.MACs[0])
+	}
+	if params.RemoteIP.IsValid() {
+		if rc := clients.storage.ClientRuntime(params.RemoteIP); rc != nil {
+			if cj.MAC == "" {
+				if hw := rc.MAC(); len(hw) > 0 {
+					cj.MAC = hw.String()
+					cj.Vendor = rc.Vendor()
+					cj.RandomizedMAC = rc.IsRandomizedMAC()
+				}
+			}
+			if wi := rc.WHOIS(); wi != nil {
+				cj.WHOIS = wi
+			}
+		}
+	}
+	cj.DeviceType = client.InferDeviceType(cj.Name, cj.Vendor)
+
 	return cj
 }
 
@@ -574,14 +613,29 @@ func (clients *clientsContainer) findRuntime(
 	idStr string,
 	params *client.FindParams,
 ) (cj *clientJSON) {
-	var host string
+	var (
+		host       string
+		mac        string
+		vendor     string
+		source     string
+		deviceType string
+		randMAC    bool
+	)
 	whois := &whois.Info{}
 
 	ip := params.RemoteIP
 	rc := clients.storage.ClientRuntime(ip)
 	if rc != nil {
-		_, host = rc.Info()
+		var src client.Source
+		src, host = rc.Info()
+		source = src.String()
 		whois = whoisOrEmpty(rc)
+		if hw := rc.MAC(); len(hw) > 0 {
+			mac = hw.String()
+		}
+		vendor = rc.Vendor()
+		randMAC = rc.IsRandomizedMAC()
+		deviceType = client.InferDeviceType(host, vendor)
 	}
 
 	// Check the DNS server's blocked IP list regardless of whether a runtime
@@ -601,6 +655,11 @@ func (clients *clientsContainer) findRuntime(
 
 	return &clientJSON{
 		Name:           host,
+		MAC:            mac,
+		Vendor:         vendor,
+		RandomizedMAC:  randMAC,
+		Source:         source,
+		DeviceType:     deviceType,
 		IDs:            []string{idStr},
 		WHOIS:          whois,
 		Disallowed:     &disallowed,

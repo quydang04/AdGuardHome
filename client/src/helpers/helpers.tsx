@@ -418,27 +418,29 @@ export const msToDays = (milliseconds: any) => Math.floor(milliseconds / 1000 / 
 export const normalizeRulesTextarea = (text: any) => text?.replace(/^\n/g, '').replace(/\n\s*\n/g, '\n');
 
 export const normalizeWhois = (whois: any) => {
-    if (Object.keys(whois).length > 0) {
-        const { city, country, ...values } = whois;
-        let location = country || '';
-
-        if (city && location) {
-            location = `${location}, ${city}`;
-        } else if (city) {
-            location = city;
-        }
-
-        if (location) {
-            return {
-                location,
-                ...values,
-            };
-        }
-
-        return { ...values };
+    if (!whois || typeof whois !== 'object' || Object.keys(whois).length === 0) {
+        return whois;
     }
 
-    return whois;
+    const { city, country, country_code, region, orgname, isp, asn, ...rest } = whois;
+    const locParts = [city, region && region !== city ? region : '', country_code || country].filter(Boolean);
+    const location = locParts.join(', ');
+
+    const netName = orgname || isp || '';
+    const netLabel = netName && asn ? `${netName} (${asn})` : netName || asn || '';
+
+    const normalized: Record<string, any> = {};
+    if (location) {
+        normalized.location = location;
+    }
+    if (netLabel) {
+        normalized.orgname = netLabel;
+    }
+
+    return {
+        ...normalized,
+        ...rest,
+    };
 };
 
 export const getPathWithQueryString = (path: any, params: any) => {

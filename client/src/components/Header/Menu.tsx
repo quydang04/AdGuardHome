@@ -60,6 +60,10 @@ const SETTINGS_ITEMS = [
         text: 'notifications_settings',
     },
     {
+        route: SETTINGS_URLS.sync,
+        text: 'cluster_sync_settings',
+    },
+    {
         route: SETTINGS_URLS.clients,
         text: 'client_settings',
     },

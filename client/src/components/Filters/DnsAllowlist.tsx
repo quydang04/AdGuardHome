@@ -182,6 +182,8 @@ class DnsAllowlist extends Component<DnsAllowlistProps> {
                                     label={t('domains_on_allowlists')}
                                     hint={t('domains_on_allowlists_hint')}
                                     total={enabledAllowlistRulesCount}
+                                    activeCount={whitelistFilters.filter((f: Filter) => f?.enabled).length}
+                                    listsCount={whitelistFilters.length}
                                 />
 
                                 <Table

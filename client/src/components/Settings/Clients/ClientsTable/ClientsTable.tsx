@@ -210,13 +210,13 @@ const ClientsTable = ({
         {
             Header: t('table_name'),
             accessor: 'name',
-            minWidth: 120,
+            minWidth: 150,
             Cell: CellWrap,
         },
         {
             Header: t('settings'),
             accessor: 'use_global_settings',
-            minWidth: 120,
+            minWidth: 140,
             Cell: ({ value }: any) => {
                 const title = value ? <Trans>settings_global</Trans> : <Trans>settings_custom</Trans>;
 
@@ -269,7 +269,7 @@ const ClientsTable = ({
         {
             Header: t('upstreams'),
             accessor: 'upstreams',
-            minWidth: 120,
+            minWidth: 140,
             Cell: ({ value }: any) => {
                 const title =
                     value && value.length > 0 ? <Trans>settings_custom</Trans> : <Trans>settings_global</Trans>;
@@ -284,7 +284,7 @@ const ClientsTable = ({
         {
             Header: t('tags_title'),
             accessor: 'tags',
-            minWidth: 140,
+            minWidth: 150,
             Cell: (row: any) => {
                 const { value } = row;
 
@@ -310,7 +310,7 @@ const ClientsTable = ({
             id: 'statistics',
             accessor: (row: any) => countClientsStatistics(row.ids, normalizedTopClients.auto),
             sortMethod: (a: any, b: any) => b - a,
-            minWidth: 120,
+            minWidth: 135,
             Cell: (row: any) => {
                 let content = row.value;
                 if (typeof content === "number") {
@@ -327,7 +327,11 @@ const ClientsTable = ({
         {
             Header: t('actions_table_header'),
             accessor: 'actions',
+            width: 100,
+            minWidth: 100,
             maxWidth: 120,
+            className: 'text-center',
+            headerClassName: 'text-center',
             sortable: false,
             resizable: false,
             Cell: (row: any) => {

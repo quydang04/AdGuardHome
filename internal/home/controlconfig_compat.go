@@ -93,7 +93,7 @@ func decodeImport(body []byte) (imp *exportConfig, warnings []string, err error)
 
 	if version >= 2 {
 		// A full snapshot: absent keys are meaningful.
-		imp = &exportConfig{}
+		imp = &exportConfig{Version: version}
 	} else {
 		// A legacy file: start from the current settings, so that keys that
 		// didn't exist in the old version keep their value instead of being
@@ -102,6 +102,7 @@ func decodeImport(body []byte) (imp *exportConfig, warnings []string, err error)
 		if err != nil {
 			return nil, nil, fmt.Errorf("preparing defaults: %w", err)
 		}
+		imp.Version = version
 	}
 
 	sections := []importSection{

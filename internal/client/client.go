@@ -7,6 +7,7 @@ package client
 import (
 	"encoding"
 	"fmt"
+	"net"
 	"net/netip"
 	"slices"
 
@@ -89,6 +90,16 @@ type Runtime struct {
 
 	// whois is the filtered WHOIS information of a client.
 	whois *whois.Info
+
+	// mac is the hardware MAC address discovered from ARP or DHCP.
+	mac net.HardwareAddr
+
+	// vendor is the OUI hardware vendor resolved from mac.
+	vendor string
+
+	// isRandomizedMAC is true when mac has the locally-administered unicast
+	// bit set.
+	isRandomizedMAC bool
 
 	// arp is the ARP information of a client.  nil indicates that there is no
 	// information from the source.  Empty non-nil slice indicates that the data
@@ -174,6 +185,32 @@ func (r *Runtime) setWHOIS(info *whois.Info) {
 	r.whois = info
 }
 
+// MAC returns a copy of the discovered MAC address, or nil if unknown.
+func (r *Runtime) MAC() (mac net.HardwareAddr) {
+	return slices.Clone(r.mac)
+}
+
+// Vendor returns the OUI vendor name resolved for the client's MAC address.
+func (r *Runtime) Vendor() (vendor string) {
+	return r.vendor
+}
+
+// IsRandomizedMAC returns true if the client's MAC address is locally
+// administered (randomized/private MAC).
+func (r *Runtime) IsRandomizedMAC() (ok bool) {
+	return r.isRandomizedMAC
+}
+
+// setMAC records mac and resolves its IEEE OUI vendor name.
+func (r *Runtime) setMAC(mac net.HardwareAddr) {
+	if len(mac) == 0 {
+		return
+	}
+
+	r.mac = slices.Clone(mac)
+	r.vendor, r.isRandomizedMAC = LookupMACVendor(mac)
+}
+
 // unset clears a cs information.
 func (r *Runtime) unset(cs Source) {
 	switch cs {
@@ -193,6 +230,7 @@ func (r *Runtime) unset(cs Source) {
 // isEmpty returns true if there is no information from any source.
 func (r *Runtime) isEmpty() (ok bool) {
 	return r.whois == nil &&
+		len(r.mac) == 0 &&
 		r.arp == nil &&
 		r.rdns == nil &&
 		r.dhcp == nil &&
@@ -211,11 +249,14 @@ func (r *Runtime) clone() (c *Runtime) {
 	}
 
 	return &Runtime{
-		ip:        r.ip,
-		whois:     r.whois.Clone(),
-		arp:       slices.Clone(r.arp),
-		rdns:      slices.Clone(r.rdns),
-		dhcp:      slices.Clone(r.dhcp),
-		hostsFile: slices.Clone(r.hostsFile),
+		ip:              r.ip,
+		whois:           r.whois.Clone(),
+		mac:             slices.Clone(r.mac),
+		vendor:          r.vendor,
+		isRandomizedMAC: r.isRandomizedMAC,
+		arp:             slices.Clone(r.arp),
+		rdns:            slices.Clone(r.rdns),
+		dhcp:            slices.Clone(r.dhcp),
+		hostsFile:       slices.Clone(r.hostsFile),
 	}
 }

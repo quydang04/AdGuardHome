@@ -122,6 +122,10 @@ func (web *webAPI) handleStatus(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	l := web.logger
 
+	if globalContext.syncMgr != nil {
+		globalContext.syncMgr.RecordPeerFromRequest(r, "inbound", syncModeAuto, "connected", nil, 0, false)
+	}
+
 	dnsAddrs, err := collectDNSAddresses(web.tlsManager)
 	if err != nil {
 		// Don't add a lot of formatting, since the error is already
@@ -205,8 +209,10 @@ func (web *webAPI) registerControlHandlers() {
 
 	web.httpReg.Register(http.MethodGet, "/control/settings/export", web.handleExportSettings)
 	web.httpReg.Register(http.MethodPost, "/control/settings/import", web.handleImportSettings)
+	web.httpReg.Register(http.MethodPost, "/control/upstreams/info", web.handleUpstreamsInfo)
 
 	web.registerNotificationHandlers()
+	web.registerSyncHandlers()
 
 	mobileConfHandler := newMobileConfigHandler(&mobileConfigHandlerConfig{
 		logger: web.baseLogger,
@@ -247,6 +253,7 @@ func (mw *webMw) set(web *webAPI) {
 
 		return web.postInstallHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/control/tls/acme/issue/stream" ||
+				r.URL.Path == "/control/sync/events" ||
 				strings.Contains(r.Header.Get(httphdr.Accept), "text/event-stream") {
 				ensured.ServeHTTP(w, r)
 

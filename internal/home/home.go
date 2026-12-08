@@ -66,6 +66,7 @@ type homeContext struct {
 	dnsServer  *dnsforward.Server     // DNS module
 	dhcpServer dhcpd.Interface        // DHCP module
 	notifier   *notifications.Manager // notifications manager
+	syncMgr    *syncManager           // cluster sync manager
 
 	filters *filtering.DNSFilter // DNS filtering module
 
@@ -875,7 +876,7 @@ func run(
 	err = setupBindOpts(opts)
 	fatalOnError(err)
 
-	upd, isCustomURL := initUpdate(ctx, baseLogger, opts, tlsMgr, isFirstRun, workDir, confPath)
+	upd, isCustomURL := initUpdate(ctx, baseLogger, opts, hc, tlsMgr, isFirstRun, workDir, confPath)
 
 	dataDirPath := filepath.Join(workDir, dataDir)
 	err = os.MkdirAll(dataDirPath, aghos.DefaultPermDir)
@@ -914,6 +915,7 @@ func run(
 	tlsMgr.setWebAPI(web)
 
 	initNotifications(ctx, baseLogger)
+	initSync(ctx, baseLogger)
 
 	statsDir, querylogDir, err := checkStatsAndQuerylogDirs(config, workDir)
 	fatalOnError(err)
@@ -1033,12 +1035,19 @@ func initNotifications(ctx context.Context, l *slog.Logger) {
 	globalContext.notifier = manager
 }
 
+func initSync(ctx context.Context, l *slog.Logger) {
+	mgr := newSyncManager(l, buildExportConfig)
+	globalContext.syncMgr = mgr
+	mgr.Start(ctx)
+}
+
 // initUpdate configures and runs update of this application.  logger and tlsMgr
 // must not be nil.
 func initUpdate(
 	ctx context.Context,
 	baseLogger *slog.Logger,
 	opts options,
+	hc *aghnet.HostsContainer,
 	tlsMgr *tlsManager,
 	isFirstRun bool,
 	workDir string,
@@ -1059,7 +1068,7 @@ func initUpdate(
 
 	// TODO(e.burkov): This could be made earlier, probably as the option's
 	// effect.
-	cmdlineUpdate(ctx, baseLogger, opts, upd, tlsMgr, isFirstRun)
+	cmdlineUpdate(ctx, baseLogger, opts, hc, upd, tlsMgr, isFirstRun)
 
 	if !isFirstRun {
 		// Save the updated config.
@@ -1341,6 +1350,11 @@ func cleanup(ctx context.Context, l *slog.Logger, hc *aghnet.HostsContainer) {
 		globalContext.notifier.Stop()
 		globalContext.notifier = nil
 	}
+
+	if globalContext.syncMgr != nil {
+		globalContext.syncMgr.Stop()
+		globalContext.syncMgr = nil
+	}
 }
 
 // cleanupAlways is called on application exit.  l must not be nil.
@@ -1480,6 +1494,7 @@ func cmdlineUpdate(
 	ctx context.Context,
 	l *slog.Logger,
 	opts options,
+	hc *aghnet.HostsContainer,
 	upd *updater.Updater,
 	tlsMgr *tlsManager,
 	isFirstRun bool,
@@ -1499,6 +1514,7 @@ func cmdlineUpdate(
 			Logger:            l,
 			TLSConfigProvider: tlsMgr,
 			PrivateNets:       parseSubnetSet(config.DNS.PrivateNets),
+			EtcHosts:          hc,
 		},
 		nil,
 		tlsMgr,

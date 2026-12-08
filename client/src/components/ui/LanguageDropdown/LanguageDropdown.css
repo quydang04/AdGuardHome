@@ -8,14 +8,15 @@
 .lang-dropdown__btn {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
+    gap: 6px;
     background: transparent;
     border: none;
-    padding: 6px 10px;
+    padding: 6px 8px;
     border-radius: 8px;
     color: #e2e8f0;
     font-size: 13.5px;
     font-weight: 500;
+    white-space: nowrap;
     cursor: pointer;
     transition: all 0.18s ease;
     outline: none !important;
@@ -38,6 +39,9 @@
     font-size: 13.5px;
     font-weight: 600;
     letter-spacing: -0.02em;
+    line-height: 1;
+    white-space: nowrap;
+    flex-shrink: 0;
     opacity: 0.9;
     display: inline-flex;
     align-items: center;
@@ -47,6 +51,8 @@
     font-size: 13px;
     font-weight: 600;
     letter-spacing: 0.02em;
+    white-space: nowrap;
+    flex-shrink: 0;
     color: inherit;
 }
 

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/AdguardTeam/AdGuardHome/internal/schedule"
+	"github.com/AdguardTeam/golibs/logutil/slogutil"
 )
 
 // resetMissingFilterTimestamps clears LastUpdated on enabled filters whose
@@ -40,6 +41,23 @@ func (d *DNSFilter) ApplyImported(ctx context.Context, src *Config) {
 		}
 	}
 
+	rewrites := cloneRewrites(src.Rewrites)
+	normalizedRewrites := make([]*LegacyRewrite, 0, len(rewrites))
+	for i, rw := range rewrites {
+		if err := rw.normalize(ctx, d.logger); err != nil {
+			d.logger.WarnContext(
+				ctx,
+				"skipping invalid imported rewrite",
+				"index", i,
+				slogutil.KeyError, err,
+			)
+
+			continue
+		}
+
+		normalizedRewrites = append(normalizedRewrites, rw)
+	}
+
 	func() {
 		d.confMu.Lock()
 		defer d.confMu.Unlock()
@@ -62,7 +80,7 @@ func (d *DNSFilter) ApplyImported(ctx context.Context, src *Config) {
 		c.SafeSearchCacheSize = src.SafeSearchCacheSize
 		c.ParentalCacheSize = src.ParentalCacheSize
 		c.CacheTime = src.CacheTime
-		c.Rewrites = cloneRewrites(src.Rewrites)
+		c.Rewrites = normalizedRewrites
 		c.SafeSearchConf = src.SafeSearchConf
 	}()
 

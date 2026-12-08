@@ -8,14 +8,15 @@
 .theme-dropdown__btn {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
+    gap: 6px;
     background: transparent;
     border: none;
-    padding: 6px 10px;
+    padding: 6px 8px;
     border-radius: 8px;
     color: #e2e8f0;
     font-size: 13.5px;
     font-weight: 500;
+    white-space: nowrap;
     cursor: pointer;
     transition: all 0.18s ease;
     outline: none !important;
@@ -37,12 +38,14 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    flex-shrink: 0;
     color: inherit;
 }
 
 .theme-dropdown__label {
     font-size: 13px;
     font-weight: 500;
+    white-space: nowrap;
     color: inherit;
 }
 

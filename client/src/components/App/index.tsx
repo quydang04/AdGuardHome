@@ -28,7 +28,13 @@ import { getLogsUrlParams, setHtmlLangAttr, setUITheme } from '../../helpers/hel
 import Sidebar from '../Sidebar';
 import MobileHeader from '../Sidebar/MobileHeader';
 
-import { getDnsStatus, getTimerStatus } from '../../actions';
+import { getClients, getDhcpStatus, getDnsStatus, getTimerStatus } from '../../actions';
+import { getStats } from '../../actions/stats';
+import { getFilteringStatus } from '../../actions/filtering';
+import { getRewritesList } from '../../actions/rewrites';
+import { getDnsConfig } from '../../actions/dnsConfig';
+import { getAccessList } from '../../actions/access';
+import { getTlsStatus } from '../../actions/encryption';
 
 import Dashboard from '../../containers/Dashboard';
 import TopStatsPage from '../Dashboard/TopStatsPage';
@@ -39,6 +45,7 @@ import Settings from '../../containers/Settings';
 import Dns from '../../containers/Dns';
 import Encryption from '../../containers/Encryption';
 import Notifications from '../../containers/Notifications';
+import ClusterSync from '../Settings/ClusterSync';
 
 import Dhcp from '../Settings/Dhcp';
 import Clients from '../../containers/Clients';
@@ -103,6 +110,10 @@ const ROUTES = [
     {
         path: SETTINGS_URLS.notifications,
         component: Notifications,
+    },
+    {
+        path: SETTINGS_URLS.sync,
+        component: ClusterSync,
     },
     {
         path: SETTINGS_URLS.dhcp,
@@ -184,6 +195,77 @@ const AppContent = () => {
             document.removeEventListener('visibilitychange', handleVisibilityChange);
         };
     }, []);
+
+    useEffect(() => {
+        if (processing || !isCoreRunning || typeof EventSource === 'undefined') {
+            return undefined;
+        }
+
+        let source: EventSource | null = null;
+        let reloadTimer: ReturnType<typeof setTimeout> | null = null;
+        let closed = false;
+
+        const scheduleAppRefresh = () => {
+            if (reloadTimer) {
+                clearTimeout(reloadTimer);
+            }
+            reloadTimer = setTimeout(() => {
+                dispatch(getDnsStatus());
+                dispatch(getDnsConfig());
+                dispatch(getFilteringStatus());
+                dispatch(getRewritesList());
+                dispatch(getClients());
+                dispatch(getAccessList());
+                dispatch(getStats());
+                dispatch(getDhcpStatus());
+                dispatch(getTlsStatus());
+            }, 250);
+        };
+
+        const connect = () => {
+            if (closed) {
+                return;
+            }
+            source = new EventSource('control/sync/events');
+            source.addEventListener('open', () => {
+                window.dispatchEvent(new CustomEvent('agh:sync-sse-state', { detail: { connected: true } }));
+            });
+            source.addEventListener('sync', (ev: MessageEvent) => {
+                let topic = 'sync';
+                try {
+                    const parsed = JSON.parse(ev.data || '{}');
+                    if (parsed?.topic) {
+                        topic = parsed.topic;
+                    }
+                } catch {
+                    // ignore malformed payload
+                }
+                if (topic === 'init') {
+                    window.dispatchEvent(new CustomEvent('agh:sync-sse-state', { detail: { connected: true } }));
+                    return;
+                }
+                window.dispatchEvent(new CustomEvent('agh:sync-updated', { detail: { topic } }));
+                if (topic === 'all') {
+                    scheduleAppRefresh();
+                }
+            });
+            source.onerror = () => {
+                window.dispatchEvent(new CustomEvent('agh:sync-sse-state', { detail: { connected: false } }));
+            };
+        };
+
+        connect();
+
+        return () => {
+            closed = true;
+            if (reloadTimer) {
+                clearTimeout(reloadTimer);
+            }
+            if (source) {
+                source.close();
+            }
+        };
+    }, [dispatch, isCoreRunning, processing]);
 
     const setLanguage = () => {
         if (processing || !language) {

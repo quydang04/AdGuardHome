@@ -2,10 +2,12 @@ package home
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/netip"
 	"path"
@@ -31,6 +33,20 @@ const cookieTTL = 365 * timeutil.Day
 
 // sessionCookieName is the name of the session cookie.
 const sessionCookieName = "agh_session"
+
+// sessionCookieNameForRequest scopes the session cookie name by non-default
+// port when accessed directly via Host:port (e.g. multiple local instances on
+// 127.0.0.1:80 vs 127.0.0.1:3001) so separate instances don't overwrite each
+// other's cookies in the same browser.
+func sessionCookieNameForRequest(r *http.Request) string {
+	if r != nil && r.Host != "" {
+		if _, port, err := net.SplitHostPort(r.Host); err == nil && port != "" && port != "80" && port != "443" {
+			return sessionCookieName + "_" + port
+		}
+	}
+
+	return sessionCookieName
+}
 
 // loginJSON is the JSON structure for authentication.
 type loginJSON struct {
@@ -189,12 +205,8 @@ func (web *webAPI) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 	web.logger.InfoContext(ctx, "successful login", "user", req.Name, "ip", logIP)
 
+	cookie.Name = sessionCookieNameForRequest(r)
 	http.SetCookie(w, cookie)
-
-	h := w.Header()
-	h.Set(httphdr.CacheControl, "no-store, no-cache, must-revalidate, proxy-revalidate")
-	h.Set(httphdr.Pragma, "no-cache")
-	h.Set(httphdr.Expires, "0")
 
 	aghhttp.OK(ctx, web.logger, w)
 }
@@ -248,7 +260,8 @@ func (web *webAPI) handleLogout(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
 	respHdr := w.Header()
-	c, err := r.Cookie(sessionCookieName)
+	cookieName := sessionCookieNameForRequest(r)
+	c, err := r.Cookie(cookieName)
 	if err != nil {
 		// The only error that is returned from r.Cookie is [http.ErrNoCookie].
 		// The user is already logged out.
@@ -273,7 +286,7 @@ func (web *webAPI) handleLogout(w http.ResponseWriter, r *http.Request) {
 	}
 
 	c = &http.Cookie{
-		Name:    sessionCookieName,
+		Name:    cookieName,
 		Value:   "",
 		Path:    "/",
 		Expires: time.Unix(0, 0),
@@ -509,12 +522,33 @@ func (mw *authMiddlewareDefault) userFromRequest(
 ) (u *aghuser.User, err error) {
 	defer func() { err = errors.Annotate(err, "getting user from request: %w") }()
 
-	cookie, err := r.Cookie(sessionCookieName)
+	if r.URL.Path == "/control/sync/mesh/push" ||
+		r.URL.Path == "/control/sync/mesh/export" ||
+		r.URL.Path == "/control/sync/mesh/unpair" ||
+		r.URL.Path == "/control/status" {
+		if tok := r.Header.Get(syncMeshTokenHeader); tok != "" && isValidLocalMeshToken(tok) {
+			return &aghuser.User{Login: "sync-mesh"}, nil
+		}
+	}
+
+	cookie, err := r.Cookie(sessionCookieNameForRequest(r))
 	if err == nil {
 		return mw.userFromCookie(ctx, cookie.Value)
 	}
 
 	return mw.userFromRequestBasicAuth(ctx, r)
+}
+
+func isValidLocalMeshToken(tok string) bool {
+	config.RLock()
+	expected := config.Sync.MeshToken
+	config.RUnlock()
+
+	if expected == "" || len(tok) != len(expected) {
+		return false
+	}
+
+	return subtle.ConstantTimeCompare([]byte(tok), []byte(expected)) == 1
 }
 
 // userFromCookie tries to retrieve a user based on the provided cookie value.

@@ -286,6 +286,7 @@ export type StatsData = {
     topBlockedFilterLists: { name: string; count: number }[];
     systemInfo: SystemInfoData | null;
     gafamStats: Record<string, number>;
+    upstreamsInfo?: Record<string, any>;
     ignored?: string[];
 };
 
@@ -713,6 +714,7 @@ export const initialState: RootState = {
         topBlockedFilterLists: [],
         systemInfo: null,
         gafamStats: {},
+        upstreamsInfo: {} as Record<string, any>,
     },
     notifications: {
         processingGet: false,

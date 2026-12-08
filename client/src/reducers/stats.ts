@@ -26,6 +26,7 @@ const defaultStats = {
     topBlockedFilterLists: [],
     systemInfo: null,
     gafamStats: {},
+    upstreamsInfo: {},
 };
 
 const normalizeSystemInfo = (system: any) => {
@@ -166,6 +167,13 @@ const stats = handleActions(
 
             return newState;
         },
+        [actions.getUpstreamsInfoSuccess.toString()]: (state: any, { payload }: any) => ({
+            ...state,
+            upstreamsInfo: {
+                ...(state.upstreamsInfo || {}),
+                ...(payload || {}),
+            },
+        }),
         [actions.resetStatsRequest.toString()]: (state: any) => ({
             ...state,
             processingReset: true,

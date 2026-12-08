@@ -1,3 +1,7 @@
+.d-none {
+    display: none !important;
+}
+
 .icons {
     display: inline-block;
     vertical-align: middle;

@@ -627,6 +627,7 @@
     font-size: 1.05rem;
     font-weight: 700;
     color: #f1f5f9;
+    white-space: nowrap;
 }
 
 @media (max-width: 991px) {

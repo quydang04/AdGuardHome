@@ -11,7 +11,7 @@ import Card from '../ui/Card';
 import Cell from '../ui/Cell';
 import EmptyCardState from '../ui/EmptyCardState';
 import LogsSearchLink from '../ui/LogsSearchLink';
-import { WifiClientIcon, getClientSubtitleText } from './MobileStatsList';
+import { DeviceTypeIcon, getClientSubtitleText } from './MobileStatsList';
 import { useClientBlock } from './useClientBlock';
 
 import { formatNumber, getPercent, sortIp } from '../../helpers/helpers';
@@ -202,12 +202,15 @@ const Clients = ({ refreshButton, subtitle }: ClientsProps) => {
                                             'mobile-client-card--blocked': disallowed,
                                         })}>
                                         <div className="mobile-client-card__title-row">
-                                            <WifiClientIcon />
+                                            <DeviceTypeIcon deviceType={info?.device_type} />
                                             <Link
                                                 to={`logs?search="${encodeURIComponent(ip)}"`}
                                                 className="mobile-client-card__name">
                                                 {ip}
                                             </Link>
+                                            {info?.whois_info?.country_code && (
+                                                <span className="geo-cc-pill">{info.whois_info.country_code}</span>
+                                            )}
                                             {!disallowed && disallowedRule && (
                                                 <span className="client-status-badge client-status-badge--allowed ml-auto">
                                                     {t('client_status_allowed', 'Allowed')}

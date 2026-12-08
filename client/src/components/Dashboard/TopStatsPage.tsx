@@ -11,7 +11,8 @@ import LogsSearchLink from '../ui/LogsSearchLink';
 import Tooltip from '../ui/Tooltip';
 import CustomDropdownSelect from '../ui/CustomDropdownSelect';
 import { ClientBlockActionButton } from './Clients';
-import { TrackerBadge, WifiClientIcon, getClientSubtitleText } from './MobileStatsList';
+import { DeviceTypeIcon, TrackerBadge, getClientSubtitleText } from './MobileStatsList';
+import { UpstreamGeoInfo, UpstreamInfoBadge } from './UpstreamInfoBadge';
 import { getTotalUpstreamRequests } from './UpstreamResponses';
 
 import { getStats, getStatsConfig } from '../../actions/stats';
@@ -45,6 +46,9 @@ interface NormalizedStatItem {
     key: string;
     title: string;
     subtitle?: string;
+    deviceType?: string;
+    countryCode?: string;
+    upstreamInfo?: UpstreamGeoInfo;
     rawValue: number;
     percent: number;
     searchTarget?: string;
@@ -176,6 +180,8 @@ const TopStatsPage = () => {
                 key: ip,
                 title: ip,
                 subtitle: getClientSubtitleText(info),
+                deviceType: info?.device_type,
+                countryCode: info?.whois_info?.country_code,
                 rawValue: Number(count || 0),
                 percent: getPercent(stats.numDnsQueries, count),
                 searchTarget: ip,
@@ -213,10 +219,12 @@ const TopStatsPage = () => {
 
         if (category === 'upstreams') {
             const list = stats.topUpstreamsResponses || [];
+            const upInfoMap = stats.upstreamsInfo || {};
             const totalUpstream = getTotalUpstreamRequests(list);
             return list.map(({ name: upstream, count }: any) => ({
                 key: upstream,
                 title: upstream,
+                upstreamInfo: upInfoMap[upstream],
                 rawValue: Number(count || 0),
                 percent: getPercent(totalUpstream, count),
             }));
@@ -224,12 +232,14 @@ const TopStatsPage = () => {
 
         if (category === 'upstream-avg-time') {
             const list = stats.topUpstreamsAvgTime || [];
+            const upInfoMap = stats.upstreamsInfo || {};
             const maxSec = list.reduce((max: number, item: any) => Math.max(max, Number(item.count || 0)), 0);
             return list.map(({ name: upstream, count }: any) => {
                 const sec = Number(count || 0);
                 return {
                     key: upstream,
                     title: upstream,
+                    upstreamInfo: upInfoMap[upstream],
                     rawValue: sec,
                     percent: maxSec > 0 ? round((sec / maxSec) * 100, 2) : 0,
                 };
@@ -431,7 +441,7 @@ const TopStatsPage = () => {
                                     'top-stats-item-card--blocked': item.disallowed,
                                 })}>
                                 <div className="top-stats-item-card__title-row">
-                                    {category === 'clients' && <WifiClientIcon />}
+                                    {category === 'clients' && <DeviceTypeIcon deviceType={item.deviceType} />}
                                     {config.isDomain && <TrackerBadge domain={item.title} />}
                                     {category === 'clients' ? (
                                         <>
@@ -440,6 +450,9 @@ const TopStatsPage = () => {
                                                 className="top-stats-item-card__title top-stats-item-card__title--link">
                                                 {item.title}
                                             </Link>
+                                            {item.countryCode && (
+                                                <span className="geo-cc-pill">{item.countryCode}</span>
+                                            )}
                                             {!item.disallowed && item.disallowedRule && (
                                                 <span className="client-status-badge client-status-badge--allowed ml-auto">
                                                     {t('client_status_allowed', 'Allowed')}
@@ -458,6 +471,12 @@ const TopStatsPage = () => {
 
                                 {category === 'clients' && item.subtitle && (
                                     <div className="top-stats-item-card__subtitle">{item.subtitle}</div>
+                                )}
+
+                                {(category === 'upstreams' || category === 'upstream-avg-time') && item.upstreamInfo && (
+                                    <div className="top-stats-item-card__subtitle">
+                                        <UpstreamInfoBadge info={item.upstreamInfo} />
+                                    </div>
                                 )}
 
                                 <div className="top-stats-item-card__meta">

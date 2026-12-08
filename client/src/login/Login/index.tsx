@@ -67,6 +67,25 @@ export const Login = () => {
                 </div>
             </main>
 
+            <footer className="login__footer">
+                <span>
+                    {t('footer_copyright', 'Copyright © {{year}}', { year: new Date().getFullYear() })}{' '}
+                    <a
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        href="https://link.adtidy.org/forward.html?action=home&from=ui&app=home">
+                        AdGuard
+                    </a>
+                    {' '}&ndash; {t('footer_customized_by', 'Customized by')}{' '}
+                    <a
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        href="http://quydang.name.vn">
+                        quydangblog
+                    </a>
+                </span>
+            </footer>
+
             <Toasts />
             <Icons />
         </div>

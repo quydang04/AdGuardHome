@@ -352,7 +352,7 @@ func (web *webAPI) start(ctx context.Context) {
 		printHTTPAddresses(ctx, web.logger, urlutil.SchemeHTTP, web.tlsManager)
 		errs := make(chan error, 2)
 
-		hdlr := withMiddlewares(web.conf.mux, limitRequestBody)
+		hdlr := withMiddlewares(web.conf.mux, limitRequestBody, noCacheHeaders)
 
 		logger := web.baseLogger.With(loggerKeyServer, "plain")
 
@@ -463,7 +463,7 @@ func (web *webAPI) serveTLS(ctx context.Context) (next bool) {
 
 	// TODO(a.garipov):  Remove other logs like this in other code.
 	logMw := httputil.NewLogMiddleware(logger, slog.LevelDebug)
-	hdlr := logMw.Wrap(withMiddlewares(web.conf.mux, limitRequestBody))
+	hdlr := logMw.Wrap(withMiddlewares(web.conf.mux, limitRequestBody, noCacheHeaders))
 
 	web.httpsServer.server = &http.Server{
 		Addr:    addr,
@@ -513,7 +513,7 @@ func (web *webAPI) mustStartHTTP3(ctx context.Context, address string) {
 			CipherSuites: web.tlsManager.customCipherIDs,
 			MinVersion:   tls.VersionTLS12,
 		},
-		Handler: web.auth.middleware().Wrap(withMiddlewares(web.conf.mux, limitRequestBody)),
+		Handler: web.auth.middleware().Wrap(withMiddlewares(web.conf.mux, limitRequestBody, noCacheHeaders)),
 	}
 
 	web.logger.DebugContext(ctx, "starting http/3 server")

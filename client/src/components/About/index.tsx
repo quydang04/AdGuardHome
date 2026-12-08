@@ -102,9 +102,6 @@ const About = () => {
                                 {formattedVersion !== '–' && (
                                     <span className="about-hero-card__version-pill">{formattedVersion}</span>
                                 )}
-                                <span className="about-hero-card__edition-badge">
-                                    {t('custom_build_badge', 'Custom Edition')}
-                                </span>
                             </div>
                             <p className="about-hero-card__subtitle">
                                 {t(
@@ -114,32 +111,6 @@ const About = () => {
                             </p>
                         </div>
                     </div>
-                </div>
-
-                <div className="about-hero-card__mod-desc">
-                    {t(
-                        'custom_build_desc',
-                        'Bản dựng AdGuard Home được tùy chỉnh thiết kế giao diện Flat Dark hiện đại và tối ưu trải nghiệm người dùng bởi quydangblog.',
-                    )}
-                </div>
-
-                <div className="about-hero-card__features">
-                    <span className="about-hero-card__feature-tag">
-                        <span className="about-hero-card__feature-dot" />
-                        {t('about_feature_dns', 'Chặn quảng cáo & theo dõi toàn mạng')}
-                    </span>
-                    <span className="about-hero-card__feature-tag">
-                        <span className="about-hero-card__feature-dot" />
-                        {t('about_feature_encryption', 'DNS mã hóa (DoH / DoT / DoQ / DNSCrypt)')}
-                    </span>
-                    <span className="about-hero-card__feature-tag">
-                        <span className="about-hero-card__feature-dot" />
-                        {t('about_feature_analytics', 'Nhật ký & Thống kê thời gian thực')}
-                    </span>
-                    <span className="about-hero-card__feature-tag">
-                        <span className="about-hero-card__feature-dot" />
-                        {t('about_feature_custom', 'Giao diện Flat Dark & Sao lưu đa phiên bản')}
-                    </span>
                 </div>
             </div>
 
@@ -364,22 +335,6 @@ const About = () => {
                                 </a>
                             </span>
                         </li>
-
-                        <li className="about-card__row">
-                            <span className="about-card__row-label">
-                                {t('report_an_issue', 'Báo cáo lỗi')}
-                            </span>
-                            <span className="about-card__row-value">
-                                <a
-                                    href="https://github.com/quydang04/AdGuardHome/issues"
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="about-card__ext-link">
-                                    <span>GitHub Issues</span>
-                                    <ExternalLinkIcon />
-                                </a>
-                            </span>
-                        </li>
                     </ul>
                 </div>
             </div>
@@ -387,14 +342,14 @@ const About = () => {
             {/* 3. Copyright Banner */}
             <div className="about-copyright-card">
                 <span className="about-copyright-card__text">
-                    Copyright &copy; {currentYear}{' '}
+                    {t('footer_copyright', 'Copyright © {{year}}', { year: currentYear })}{' '}
                     <a
                         target="_blank"
                         rel="noopener noreferrer"
                         href="https://link.adtidy.org/forward.html?action=home&from=ui&app=home">
                         AdGuard
                     </a>
-                    {' '}&ndash; Customize by{' '}
+                    {' '}&ndash; {t('footer_customized_by', 'Customized by')}{' '}
                     <a
                         target="_blank"
                         rel="noopener noreferrer"

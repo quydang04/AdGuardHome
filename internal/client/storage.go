@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"os"
 	"slices"
 	"sync"
 	"time"
@@ -257,18 +258,15 @@ func (s *Storage) addFromSystemARP(ctx context.Context) {
 	}
 
 	ns := s.arpDB.Neighbors()
-	if len(ns) == 0 {
-		s.logger.DebugContext(ctx, "refreshing arp container: the update is empty")
-
-		return
-	}
-
 	src := SourceARP
 	s.runtimeIndex.clearSource(src)
 
 	for _, n := range ns {
-		s.runtimeIndex.setInfo(n.IP, src, []string{n.Name})
+		rc := s.runtimeIndex.setInfo(n.IP, src, []string{n.Name})
+		rc.setMAC(n.MAC)
 	}
+
+	s.addLocalHostInterfaces()
 
 	removed := s.runtimeIndex.removeEmpty()
 
@@ -278,6 +276,53 @@ func (s *Storage) addFromSystemARP(ctx context.Context) {
 		"added", len(ns),
 		"removed", removed,
 	)
+}
+
+// addLocalHostInterfaces populates the host's own active LAN interface IPs
+// with the OS hostname and NIC MAC address so local traffic appears identified.
+func (s *Storage) addLocalHostInterfaces() {
+	hostname, err := os.Hostname()
+	if err != nil {
+		hostname = ""
+	}
+
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return
+	}
+
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || len(iface.HardwareAddr) == 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			ipNet, ok := a.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			addr, ok := netip.AddrFromSlice(ipNet.IP)
+			if !ok {
+				continue
+			}
+			addr = addr.Unmap()
+			if !addr.IsValid() || addr.IsLoopback() || addr.IsLinkLocalUnicast() {
+				continue
+			}
+			rc := s.runtimeIndex.client(addr)
+			if rc == nil {
+				rc = s.runtimeIndex.setInfo(addr, SourceARP, []string{hostname})
+			} else if _, curHost := rc.Info(); curHost == "" && hostname != "" {
+				rc = s.runtimeIndex.setInfo(addr, SourceARP, []string{hostname})
+			}
+			if len(rc.MAC()) == 0 {
+				rc.setMAC(iface.HardwareAddr)
+			}
+		}
+	}
 }
 
 // handleHostsUpdates receives the updates from the hosts container and adds
@@ -369,7 +414,8 @@ func (s *Storage) UpdateDHCP(ctx context.Context) {
 
 	added := 0
 	for _, l := range s.dhcp.Leases() {
-		s.runtimeIndex.setInfo(l.IP, src, []string{l.Hostname})
+		rc := s.runtimeIndex.setInfo(l.IP, src, []string{l.Hostname})
+		rc.setMAC(l.HWAddr)
 		added++
 	}
 

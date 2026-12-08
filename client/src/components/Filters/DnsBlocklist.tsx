@@ -188,6 +188,8 @@ class DnsBlocklist extends Component<DnsBlocklistProps> {
                                     label={t('domains_on_blocklists')}
                                     hint={t('domains_on_blocklists_hint')}
                                     total={enabledFiltersRulesCount}
+                                    activeCount={filters.filter((f: Filter) => f?.enabled).length}
+                                    listsCount={filters.length}
                                 />
 
                                 <Table

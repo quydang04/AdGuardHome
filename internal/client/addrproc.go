@@ -79,6 +79,14 @@ type DefaultAddrProcConfig struct {
 
 	// UseWHOIS, if true, enables resolving of client IP addresses using WHOIS.
 	UseWHOIS bool
+
+	// EnableGeoIP, if true, enables HTTP/HTTPS GeoIP enrichment inside WHOIS
+	// lookups.
+	EnableGeoIP bool
+
+	// EnableLANDiscovery, if true, enables fallback mDNS/NetBIOS/OS name
+	// discovery for private IP addresses when rDNS yields no hostname.
+	EnableLANDiscovery bool
 }
 
 // AddressUpdater is the interface for storages of DNS clients that can update
@@ -124,6 +132,10 @@ type DefaultAddrProc struct {
 	// usePrivateRDNS, if true, enables resolving of private client IP addresses
 	// using reverse DNS.
 	usePrivateRDNS bool
+
+	// enableLANDiscovery enables fallback mDNS/NetBIOS/OS name discovery for
+	// private IP addresses.
+	enableLANDiscovery bool
 }
 
 const (
@@ -137,21 +149,28 @@ const (
 
 	// defaultIPTTL is the Time to Live duration for IP addresses cached by
 	// rDNS and WHOIS.
+	// defaultIPTTL is the Time to Live duration for IP addresses cached by
+	// rDNS and WHOIS.
 	defaultIPTTL = 1 * time.Hour
+
+	// defaultWorkerCount is the number of concurrent workers processing client
+	// IP resolution queue.
+	defaultWorkerCount = 4
 )
 
 // NewDefaultAddrProc returns a new running client address processor.  c must
 // not be nil.
 func NewDefaultAddrProc(c *DefaultAddrProcConfig) (p *DefaultAddrProc) {
 	p = &DefaultAddrProc{
-		logger:         c.BaseLogger.With(slogutil.KeyPrefix, "addrproc"),
-		clientIPsMu:    &sync.Mutex{},
-		clientIPs:      make(chan netip.Addr, defaultQueueSize),
-		rdns:           &rdns.Empty{},
-		addrUpdater:    c.AddressUpdater,
-		whois:          &whois.Empty{},
-		privateSubnets: c.PrivateSubnets,
-		usePrivateRDNS: c.UsePrivateRDNS,
+		logger:             c.BaseLogger.With(slogutil.KeyPrefix, "addrproc"),
+		clientIPsMu:        &sync.Mutex{},
+		clientIPs:          make(chan netip.Addr, defaultQueueSize),
+		rdns:               &rdns.Empty{},
+		addrUpdater:        c.AddressUpdater,
+		whois:              &whois.Empty{},
+		privateSubnets:     c.PrivateSubnets,
+		usePrivateRDNS:     c.UsePrivateRDNS,
+		enableLANDiscovery: c.EnableLANDiscovery,
 	}
 
 	if c.UseRDNS {
@@ -164,13 +183,19 @@ func NewDefaultAddrProc(c *DefaultAddrProcConfig) (p *DefaultAddrProc) {
 	}
 
 	if c.UseWHOIS {
-		p.whois = newWHOIS(c.BaseLogger.With(slogutil.KeyPrefix, "whois"), c.DialContext)
+		p.whois = newWHOIS(
+			c.BaseLogger.With(slogutil.KeyPrefix, "whois"),
+			c.DialContext,
+			c.EnableGeoIP,
+		)
 	}
 
 	// TODO(s.chzhen):  Pass context.
 	ctx := context.TODO()
 
-	go p.process(ctx, c.CatchPanics)
+	for range defaultWorkerCount {
+		go p.process(ctx, c.CatchPanics)
+	}
 
 	for _, ip := range c.InitialAddresses {
 		p.Process(ctx, ip)
@@ -181,7 +206,11 @@ func NewDefaultAddrProc(c *DefaultAddrProcConfig) (p *DefaultAddrProc) {
 
 // newWHOIS returns a whois.Interface instance using the given function for
 // dialing.
-func newWHOIS(logger *slog.Logger, dialFunc aghnet.DialContextFunc) (w whois.Interface) {
+func newWHOIS(
+	logger *slog.Logger,
+	dialFunc aghnet.DialContextFunc,
+	enableGeoIP bool,
+) (w whois.Interface) {
 	// TODO(s.chzhen):  Consider making configurable.
 	const (
 		// defaultTimeout is the timeout for WHOIS requests.
@@ -209,6 +238,7 @@ func newWHOIS(logger *slog.Logger, dialFunc aghnet.DialContextFunc) (w whois.Int
 		MaxRedirects:    defaultMaxRedirects,
 		MaxInfoLen:      defaultMaxInfoLen,
 		CacheTTL:        defaultIPTTL,
+		EnableGeoIP:     enableGeoIP,
 	})
 }
 
@@ -266,14 +296,18 @@ func (p *DefaultAddrProc) processRDNS(ctx context.Context, ip netip.Addr) (host 
 		)
 	}()
 
-	ok := p.shouldResolve(ip)
-	if !ok {
-		return ""
+	if ok := p.shouldResolve(ip); ok {
+		host, changed := p.rdns.Process(ctx, ip)
+		if !changed {
+			host = ""
+		}
+		if host != "" {
+			return host
+		}
 	}
 
-	host, changed := p.rdns.Process(ctx, ip)
-	if !changed {
-		host = ""
+	if p.enableLANDiscovery && ip.IsPrivate() {
+		host = discoverLANHost(ctx, ip)
 	}
 
 	return host

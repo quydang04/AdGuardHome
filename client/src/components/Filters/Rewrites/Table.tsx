@@ -55,25 +55,33 @@ class Table extends Component<TableProps> {
             Header: this.props.t('enabled_table_header'),
             accessor: 'enabled',
             Cell: this.renderCheckbox,
-            width: 90,
+            width: 84,
+            minWidth: 84,
             className: 'text-center',
+            headerClassName: 'text-center',
             resizable: false,
         },
         {
             Header: this.props.t('domain'),
             accessor: 'domain',
+            minWidth: 140,
             Cell: this.cellWrap,
         },
         {
             Header: this.props.t('answer'),
             accessor: 'answer',
+            minWidth: 140,
             sortMethod: sortIp,
             Cell: this.cellWrap,
         },
         {
             Header: this.props.t('actions_table_header'),
             accessor: 'actions',
-            maxWidth: 120,
+            width: 88,
+            minWidth: 88,
+            maxWidth: 110,
+            className: 'text-center',
+            headerClassName: 'text-center',
             sortable: false,
             resizable: false,
             Cell: (row: any) => {
@@ -84,7 +92,7 @@ class Table extends Component<TableProps> {
                         <button
                             data-testid="edit-rewrite"
                             type="button"
-                            className="btn btn-icon btn-outline-primary btn-sm mr-2"
+                            className="btn btn-icon btn-outline-primary btn-sm"
                             onClick={() => {
                                 this.props.toggleRewritesModal({
                                     type: MODAL_TYPE.EDIT_REWRITE,
@@ -104,7 +112,7 @@ class Table extends Component<TableProps> {
                             className="btn btn-icon btn-outline-secondary btn-sm"
                             onClick={() => this.props.handleDelete(original)}
                             title={this.props.t('delete_table_action')}>
-                            <svg className="icons">
+                            <svg className="icons icon12">
                                 <use xlinkHref="#delete" />
                             </svg>
                         </button>

@@ -473,6 +473,7 @@ func TestClientsContainer_HandleSearchClient(t *testing.T) {
 		},
 		wantRuntime: &clientJSON{
 			Name:       runtimeCli,
+			Source:     "rDNS",
 			IDs:        []string{runtimeCliIP},
 			Disallowed: &allowed,
 			WHOIS:      &whois.Info{},

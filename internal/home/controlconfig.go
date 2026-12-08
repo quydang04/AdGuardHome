@@ -1,6 +1,7 @@
 package home
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"net/http"
@@ -38,6 +39,7 @@ type exportConfig struct {
 	Notifications *exportNotificationsConfig  `json:"notifications,omitempty"`
 	General       *exportGeneralConfig        `json:"general,omitempty"`
 	ACME          *exportACMEConfig           `json:"acme,omitempty"`
+	Sync          *syncConfig                 `json:"sync,omitempty"`
 }
 
 // exportGeneralConfig is the general settings portion of the export.
@@ -191,6 +193,10 @@ func (web *webAPI) handleExportSettings(w http.ResponseWriter, r *http.Request) 
 	ctx := r.Context()
 	l := web.logger
 
+	if globalContext.syncMgr != nil {
+		globalContext.syncMgr.RecordPeerFromRequest(r, "inbound", syncModeFork, "connected", nil, 0, false)
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Content-Disposition", `attachment; filename="adguardhome-settings.json"`)
 	aghhttp.WriteJSONResponseOK(ctx, l, w, r, buildExportConfig())
@@ -291,11 +297,11 @@ func buildExportConfig() (export *exportConfig) {
 			CacheTime:             fltConf.CacheTime,
 		}
 
-		if !fltConf.BlockingIPv4.IsUnspecified() {
+		if fltConf.BlockingIPv4.IsValid() && !fltConf.BlockingIPv4.IsUnspecified() {
 			v4 := fltConf.BlockingIPv4
 			expFlt.BlockingIPv4 = &v4
 		}
-		if !fltConf.BlockingIPv6.IsUnspecified() {
+		if fltConf.BlockingIPv6.IsValid() && !fltConf.BlockingIPv6.IsUnspecified() {
 			v6 := fltConf.BlockingIPv6
 			expFlt.BlockingIPv6 = &v6
 		}
@@ -406,6 +412,11 @@ func buildExportConfig() (export *exportConfig) {
 		}
 	}
 
+	if config.Sync.Enabled || len(config.Sync.Replicas) > 0 {
+		s := config.Sync.clone()
+		export.Sync = &s
+	}
+
 	return export
 }
 
@@ -434,6 +445,40 @@ func (web *webAPI) handleImportSettings(w http.ResponseWriter, r *http.Request) 
 
 	l.InfoContext(ctx, "importing settings")
 
+	applyWarnings, err := web.applyExportSnapshot(ctx, l, imp, nil)
+	if err != nil {
+		aghhttp.ErrorAndLog(
+			ctx, l, r, w, http.StatusInternalServerError,
+			"applying settings: %s", err,
+		)
+
+		return
+	}
+
+	warnings = append(warnings, applyWarnings...)
+
+	if globalContext.syncMgr != nil {
+		globalContext.syncMgr.RecordPeerFromRequest(r, "inbound", syncModeFork, "success", nil, 0, true)
+		globalContext.syncMgr.Broadcast("all")
+	}
+
+	l.InfoContext(ctx, "settings imported successfully")
+
+	aghhttp.WriteJSONResponseOK(ctx, l, w, r, struct {
+		Status   string   `json:"status"`
+		Warnings []string `json:"warnings,omitempty"`
+	}{
+		Status:   "ok",
+		Warnings: warnings,
+	})
+}
+
+func (web *webAPI) applyExportSnapshot(
+	ctx context.Context,
+	l *slog.Logger,
+	imp *exportConfig,
+	beforePersist func(),
+) (warnings []string, err error) {
 	var (
 		prevDNS           dnsConfig
 		prevClientSources clientSourcesConfig
@@ -454,19 +499,18 @@ func (web *webAPI) handleImportSettings(w http.ResponseWriter, r *http.Request) 
 	}()
 
 	if err != nil {
-		aghhttp.ErrorAndLog(
-			ctx, l, r, w, http.StatusInternalServerError,
-			"applying settings: %s", err,
-		)
-
-		return
+		return nil, err
 	}
 
 	// Push the imported values into the running services.  This must happen
 	// before confModifier.Apply, because config.write reads the live state of
 	// the services back into config, which would otherwise overwrite the
 	// imported values with the old ones.
-	warnings = append(warnings, web.applyImportedRuntime(ctx, imp, prevDNS, prevClientSources, prevTLS)...)
+	warnings = web.applyImportedRuntime(ctx, imp, prevDNS, prevClientSources, prevTLS)
+
+	if beforePersist != nil {
+		beforePersist()
+	}
 
 	web.confModifier.Apply(ctx)
 
@@ -479,42 +523,36 @@ func (web *webAPI) handleImportSettings(w http.ResponseWriter, r *http.Request) 
 		}()
 	}
 
-	l.InfoContext(ctx, "settings imported successfully")
-
-	aghhttp.WriteJSONResponseOK(ctx, l, w, r, struct {
-		Status   string   `json:"status"`
-		Warnings []string `json:"warnings,omitempty"`
-	}{
-		Status:   "ok",
-		Warnings: warnings,
-	})
+	return warnings, nil
 }
 
 // applyImportedSettings applies all imported settings to the running
 // configuration.
 func applyImportedSettings(_ *slog.Logger, imp *exportConfig) (err error) {
+	isFullSnapshot := imp.Version >= 2
+
 	if imp.General != nil {
 		applyGeneralImport(imp.General)
 	}
 
 	if imp.DNS != nil {
-		applyDNSImport(imp.DNS)
+		applyDNSImport(imp.DNS, isFullSnapshot)
 	}
 
 	if imp.Filtering != nil {
-		applyFilteringImport(imp.Filtering)
+		applyFilteringImport(imp.Filtering, isFullSnapshot)
 	}
 
 	if config.Filtering != nil {
 		if imp.SafeBrowsing != nil {
 			config.Filtering.SafeBrowsingEnabled = *imp.SafeBrowsing
-		} else if imp.Version >= 2 {
+		} else if isFullSnapshot {
 			config.Filtering.SafeBrowsingEnabled = false
 		}
 
 		if imp.Parental != nil {
 			config.Filtering.ParentalEnabled = *imp.Parental
-		} else if imp.Version >= 2 {
+		} else if isFullSnapshot {
 			config.Filtering.ParentalEnabled = false
 		}
 
@@ -524,11 +562,11 @@ func applyImportedSettings(_ *slog.Logger, imp *exportConfig) (err error) {
 	}
 
 	if imp.QueryLog != nil {
-		applyQueryLogImport(imp.QueryLog)
+		applyQueryLogImport(imp.QueryLog, isFullSnapshot)
 	}
 
 	if imp.Statistics != nil {
-		applyStatsImport(imp.Statistics)
+		applyStatsImport(imp.Statistics, isFullSnapshot)
 	}
 
 	if imp.DHCP != nil {
@@ -542,6 +580,8 @@ func applyImportedSettings(_ *slog.Logger, imp *exportConfig) (err error) {
 		imp.DHCP.HTTPReg = config.DHCP.HTTPReg
 		imp.DHCP.WorkDir = config.DHCP.WorkDir
 		imp.DHCP.DataDir = config.DHCP.DataDir
+		imp.DHCP.Conf4.ICMPTimeout = config.DHCP.Conf4.ICMPTimeout
+		imp.DHCP.Conf4.Options = config.DHCP.Conf4.Options
 
 		config.DHCP = imp.DHCP
 	}
@@ -559,7 +599,13 @@ func applyImportedSettings(_ *slog.Logger, imp *exportConfig) (err error) {
 	}
 
 	if imp.ACME != nil {
-		applyACMEImport(imp.ACME)
+		applyACMEImport(imp.ACME, isFullSnapshot)
+	}
+
+	if imp.Sync != nil {
+		s := imp.Sync.clone()
+		s.applyDefaults()
+		config.Sync = s
 	}
 
 	return nil
@@ -576,7 +622,7 @@ func applyGeneralImport(gen *exportGeneralConfig) {
 }
 
 // applyDNSImport applies the imported DNS settings.
-func applyDNSImport(dns *exportDNSConfig) {
+func applyDNSImport(dns *exportDNSConfig, isFullSnapshot bool) {
 	if len(dns.BindHosts) > 0 {
 		config.DNS.BindHosts = dns.BindHosts
 	}
@@ -587,9 +633,13 @@ func applyDNSImport(dns *exportDNSConfig) {
 	config.DNS.HostsFileEnabled = dns.HostsFileEnabled
 	config.DNS.ServePlainDNS = dns.ServePlainDNS
 	config.DNS.UsePrivateRDNS = dns.UsePrivateRDNS
-	config.DNS.PrivateRDNSResolvers = dns.LocalPTRUpstream
+	if dns.LocalPTRUpstream != nil || isFullSnapshot {
+		config.DNS.PrivateRDNSResolvers = dns.LocalPTRUpstream
+	}
 	config.DNS.UseDNS64 = dns.UseDNS64
-	config.DNS.DNS64Prefixes = dns.DNS64Prefixes
+	if dns.DNS64Prefixes != nil || isFullSnapshot {
+		config.DNS.DNS64Prefixes = dns.DNS64Prefixes
+	}
 	config.DNS.AnonymizeClientIP = dns.AnonymizeClientIP
 	config.DNS.ServeHTTP3 = dns.ServeHTTP3
 	config.DNS.UseHTTP3Upstreams = dns.UseHTTP3Upstreams
@@ -597,7 +647,7 @@ func applyDNSImport(dns *exportDNSConfig) {
 	if dns.UpstreamTimeout != 0 {
 		config.DNS.UpstreamTimeout = dns.UpstreamTimeout
 	}
-	if dns.PrivateNets != nil {
+	if dns.PrivateNets != nil || isFullSnapshot {
 		config.DNS.PrivateNets = dns.PrivateNets
 	}
 	if dns.PendingRequests != nil {
@@ -636,26 +686,26 @@ func applyDNSImport(dns *exportDNSConfig) {
 
 		c.RatelimitSubnetLenIPv4 = dns.RatelimitSubnetLenIPv4
 		c.RatelimitSubnetLenIPv6 = dns.RatelimitSubnetLenIPv6
-		if dns.RatelimitWhitelist != nil {
+		if dns.RatelimitWhitelist != nil || isFullSnapshot {
 			c.RatelimitWhitelist = dns.RatelimitWhitelist
 		}
 		c.RefuseAny = dns.RefuseAny
 		c.FastestTimeout = dns.FastestTimeout
-		if dns.AllowedClients != nil {
+		if dns.AllowedClients != nil || isFullSnapshot {
 			c.AllowedClients = dns.AllowedClients
 		}
-		if dns.DisallowedClients != nil {
+		if dns.DisallowedClients != nil || isFullSnapshot {
 			c.DisallowedClients = dns.DisallowedClients
 		}
-		if dns.BlockedHosts != nil {
+		if dns.BlockedHosts != nil || isFullSnapshot {
 			c.BlockedHosts = dns.BlockedHosts
 		}
-		if dns.TrustedProxies != nil {
+		if dns.TrustedProxies != nil || isFullSnapshot {
 			c.TrustedProxies = dns.TrustedProxies
 		}
 		c.CacheOptimisticAnswerTTL = dns.CacheOptimisticTTL
 		c.CacheOptimisticMaxAge = dns.CacheOptimisticMaxAge
-		if dns.BogusNXDomain != nil {
+		if dns.BogusNXDomain != nil || isFullSnapshot {
 			c.BogusNXDomain = dns.BogusNXDomain
 		}
 		if dns.EDNSClientSubnet != nil {
@@ -663,7 +713,7 @@ func applyDNSImport(dns *exportDNSConfig) {
 		}
 		c.MaxGoroutines = dns.MaxGoroutines
 		c.HandleDDR = dns.HandleDDR
-		if dns.IpsetList != nil {
+		if dns.IpsetList != nil || isFullSnapshot {
 			c.IpsetList = dns.IpsetList
 		}
 		c.BootstrapPreferIPv6 = dns.BootstrapPreferIPv6
@@ -673,7 +723,7 @@ func applyDNSImport(dns *exportDNSConfig) {
 }
 
 // applyFilteringImport applies the imported filtering settings.
-func applyFilteringImport(flt *exportFilteringConfig) {
+func applyFilteringImport(flt *exportFilteringConfig, isFullSnapshot bool) {
 	if config.Filtering == nil {
 		return
 	}
@@ -688,15 +738,24 @@ func applyFilteringImport(flt *exportFilteringConfig) {
 	}
 	if flt.BlockingIPv4 != nil {
 		config.Filtering.BlockingIPv4 = *flt.BlockingIPv4
+	} else if isFullSnapshot {
+		config.Filtering.BlockingIPv4 = netip.Addr{}
 	}
 	if flt.BlockingIPv6 != nil {
 		config.Filtering.BlockingIPv6 = *flt.BlockingIPv6
+	} else if isFullSnapshot {
+		config.Filtering.BlockingIPv6 = netip.Addr{}
 	}
 	if flt.BlockedServices != nil {
 		if flt.BlockedServices.Schedule == nil {
 			flt.BlockedServices.Schedule = schedule.EmptyWeekly()
 		}
 		config.Filtering.BlockedServices = flt.BlockedServices
+	} else if isFullSnapshot {
+		config.Filtering.BlockedServices = &filtering.BlockedServices{
+			Schedule: schedule.EmptyWeekly(),
+			IDs:      []string{},
+		}
 	}
 	if flt.ParentalBlockHost != "" {
 		config.Filtering.ParentalBlockHost = flt.ParentalBlockHost
@@ -730,26 +789,30 @@ func applyFilteringImport(flt *exportFilteringConfig) {
 			})
 		}
 		config.Filtering.Rewrites = rewrites
+	} else if isFullSnapshot {
+		config.Filtering.Rewrites = nil
 	}
 
-	if flt.Filters != nil {
+	if flt.Filters != nil || isFullSnapshot {
 		config.Filters = flt.Filters
 		config.Filtering.Filters = flt.Filters
 	}
-	if flt.WhitelistFilters != nil {
+	if flt.WhitelistFilters != nil || isFullSnapshot {
 		config.WhitelistFilters = flt.WhitelistFilters
 		config.Filtering.WhitelistFilters = flt.WhitelistFilters
 	}
-	if flt.UserRules != nil {
+	if flt.UserRules != nil || isFullSnapshot {
 		config.UserRules = flt.UserRules
 		config.Filtering.UserRules = flt.UserRules
 	}
 }
 
 // applyQueryLogImport applies the imported query log settings.
-func applyQueryLogImport(ql *exportQueryLogConfig) {
+func applyQueryLogImport(ql *exportQueryLogConfig, isFullSnapshot bool) {
 	config.QueryLog.Enabled = ql.Enabled
-	config.QueryLog.Interval = timeutil.Duration(time.Duration(ql.Interval) * time.Hour)
+	if ql.Interval > 0 {
+		config.QueryLog.Interval = timeutil.Duration(time.Duration(ql.Interval) * time.Hour)
+	}
 	config.DNS.AnonymizeClientIP = ql.AnonymizeClientIP
 	config.QueryLog.FileEnabled = ql.FileEnabled
 	config.QueryLog.IgnoredEnabled = ql.IgnoredEnabled
@@ -757,18 +820,20 @@ func applyQueryLogImport(ql *exportQueryLogConfig) {
 	if ql.MemSize > 0 {
 		config.QueryLog.MemSize = ql.MemSize
 	}
-	if ql.Ignored != nil {
+	if ql.Ignored != nil || isFullSnapshot {
 		config.QueryLog.Ignored = ql.Ignored
 	}
 }
 
 // applyStatsImport applies the imported statistics settings.
-func applyStatsImport(st *exportStatsConfig) {
+func applyStatsImport(st *exportStatsConfig, isFullSnapshot bool) {
 	config.Stats.Enabled = st.Enabled
-	config.Stats.Interval = timeutil.Duration(time.Duration(st.Interval) * time.Hour)
+	if st.Interval > 0 {
+		config.Stats.Interval = timeutil.Duration(time.Duration(st.Interval) * time.Hour)
+	}
 	config.Stats.IgnoredEnabled = st.IgnoredEnabled
 
-	if st.Ignored != nil {
+	if st.Ignored != nil || isFullSnapshot {
 		config.Stats.Ignored = st.Ignored
 	}
 }
@@ -832,7 +897,7 @@ func applyNotificationsImport(notif *exportNotificationsConfig) {
 }
 
 // applyACMEImport applies the imported ACME ("SSL/TLS issue") settings.
-func applyACMEImport(a *exportACMEConfig) {
+func applyACMEImport(a *exportACMEConfig, isFullSnapshot bool) {
 	if config.ACME == nil {
 		config.ACME = defaultACMEConfig()
 	}
@@ -840,19 +905,19 @@ func applyACMEImport(a *exportACMEConfig) {
 	config.ACME.Enabled = a.Enabled
 	config.ACME.AutoRenew = a.AutoRenew
 
-	if a.Email != "" {
+	if a.Email != "" || isFullSnapshot {
 		config.ACME.Email = a.Email
 	}
-	if len(a.Domains) > 0 {
+	if len(a.Domains) > 0 || isFullSnapshot {
 		config.ACME.Domains = a.Domains
 	}
-	if a.Challenge != "" {
+	if a.Challenge != "" || isFullSnapshot {
 		config.ACME.Challenge = a.Challenge
 	}
-	if a.CloudflareAPIToken != "" {
+	if a.CloudflareAPIToken != "" || isFullSnapshot {
 		config.ACME.CloudflareAPIToken = a.CloudflareAPIToken
 	}
-	if len(a.DNSResolvers) > 0 {
+	if len(a.DNSResolvers) > 0 || isFullSnapshot {
 		config.ACME.DNSResolvers = a.DNSResolvers
 	}
 	if a.RenewBeforeDays > 0 {

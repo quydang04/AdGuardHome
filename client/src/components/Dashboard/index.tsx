@@ -22,6 +22,7 @@ import UpstreamResponses from './UpstreamResponses';
 
 import UpstreamAvgTime from './UpstreamAvgTime';
 import BlockedReasons from './BlockedReasons';
+import ClusterSyncStats from './ClusterSyncStats';
 import GafamDominance from './GafamDominance';
 import EncryptedDns from './EncryptedDns';
 import DnssecStats from './DnssecStats';
@@ -663,6 +664,10 @@ const Dashboard = ({
                             numBlockedFiltering={stats.numBlockedFiltering}
                             refreshButton={null}
                         />
+                    </div>
+
+                    <div className="col-lg-6">
+                        <ClusterSyncStats subtitle="" refreshButton={null} />
                     </div>
 
                     <div className="col-lg-12">

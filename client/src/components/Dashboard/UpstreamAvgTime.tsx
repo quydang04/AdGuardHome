@@ -4,12 +4,15 @@ import React from 'react';
 import ReactTable from 'react-table';
 import round from 'lodash/round';
 import { withTranslation, Trans } from 'react-i18next';
+import { shallowEqual, useSelector } from 'react-redux';
 
 import { TFunction } from 'i18next';
 import Card from '../ui/Card';
 import EmptyCardState from '../ui/EmptyCardState';
 import DomainCell from './DomainCell';
 import MobileStatsList from './MobileStatsList';
+import { UpstreamGeoInfo, UpstreamInfoBadge } from './UpstreamInfoBadge';
+import { RootState } from '../../initialState';
 import {
     DASHBOARD_STATS_URLS,
     DASHBOARD_TABLES_DEFAULT_PAGE_SIZE,
@@ -44,7 +47,19 @@ interface UpstreamAvgTimeProps {
     t: TFunction;
 }
 
+const UpstreamCell = ({ value, info }: { value: string; info?: UpstreamGeoInfo }) => (
+    <div className="upstream-cell">
+        <DomainCell value={value} />
+        <UpstreamInfoBadge info={info} />
+    </div>
+);
+
 const UpstreamAvgTime = ({ t, refreshButton, topUpstreamsAvgTime, subtitle }: UpstreamAvgTimeProps) => {
+    const upstreamsInfo = useSelector<RootState, Record<string, UpstreamGeoInfo>>(
+        (state) => state.stats?.upstreamsInfo || {},
+        shallowEqual,
+    );
+
     const hasData = topUpstreamsAvgTime && topUpstreamsAvgTime.length > 0;
     const overallAvg = hasData
         ? round(
@@ -57,9 +72,11 @@ const UpstreamAvgTime = ({ t, refreshButton, topUpstreamsAvgTime, subtitle }: Up
     const mobileItems = hasData
         ? topUpstreamsAvgTime.map(({ name: domain, count }) => {
               const valueInMs = count ? `${formatNumber(round(Number(count) * 1000))} ms` : '–';
+              const meta = upstreamsInfo[domain];
               return {
                   key: domain,
                   label: domain,
+                  subtitleNode: meta ? <UpstreamInfoBadge info={meta} /> : undefined,
                   valueNode: <span>{valueInMs}</span>,
               };
           })
@@ -91,7 +108,9 @@ const UpstreamAvgTime = ({ t, refreshButton, topUpstreamsAvgTime, subtitle }: Up
                                     Header: <Trans>upstream</Trans>,
                                     accessor: 'domain',
                                     minWidth: 280,
-                                    Cell: DomainCell,
+                                    Cell: (row: any) => (
+                                        <UpstreamCell value={row.value} info={upstreamsInfo[row.value]} />
+                                    ),
                                 },
                                 {
                                     Header: <Trans>response_time</Trans>,

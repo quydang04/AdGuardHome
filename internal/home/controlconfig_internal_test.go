@@ -15,6 +15,7 @@ import (
 	"github.com/AdguardTeam/AdGuardHome/internal/dnsforward"
 	"github.com/AdguardTeam/AdGuardHome/internal/filtering"
 	"github.com/AdguardTeam/golibs/testutil"
+	"github.com/miekg/dns"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -223,4 +224,68 @@ func TestHandleImportSettings_KeepsDNSRunningOnBindFailure(t *testing.T) {
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
 	assert.Equal(t, "ok", resp.Status)
 	assert.NotEmpty(t, resp.Warnings)
+}
+
+func TestHandleImportSettings_RewritesAndV2ClearsEmptyFields(t *testing.T) {
+	storeGlobals(t)
+
+	config.Filtering.Logger = testLogger
+	config.Filtering.DataDir = t.TempDir()
+	config.Filtering.BlockingIPv4 = netip.MustParseAddr("1.2.3.4")
+	config.Filtering.UserRules = []string{"||old.example^"}
+	config.Filtering.Rewrites = []*filtering.LegacyRewrite{{
+		Domain:  "old.local",
+		Answer:  "10.0.0.1",
+		Enabled: true,
+	}}
+	config.UserRules = config.Filtering.UserRules
+
+	var err error
+	globalContext.filters, err = filtering.New(config.Filtering, nil)
+	require.NoError(t, err)
+
+	globalContext.clients = *newClientsContainer(t)
+
+	web := newTestWeb(t, &webConfig{
+		configModifier: agh.EmptyConfigModifier{},
+		httpReg:        aghhttp.EmptyRegistrar{},
+	})
+
+	// Import a v2 snapshot with a new rewrite (with uppercase + trailing dot)
+	// and empty user_rules / omitted blocking_ipv4.
+	importBody, err := json.Marshal(map[string]any{
+		"export_version": 2,
+		"filtering": map[string]any{
+			"enabled":           true,
+			"filtering_enabled": true,
+			"rewrites_enabled":  true,
+			"blocking_mode":     "default",
+			"rewrites": []map[string]any{{
+				"domain":  "Test.Local.",
+				"answer":  "192.168.1.55",
+				"enabled": true,
+			}},
+		},
+	})
+	require.NoError(t, err)
+
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPost, "/control/settings/import", bytes.NewReader(importBody))
+	web.handleImportSettings(w, r)
+
+	require.Equal(t, http.StatusOK, w.Code)
+
+	// Empty fields in v2 snapshot must clear old values.
+	assert.Equal(t, netip.Addr{}, config.Filtering.BlockingIPv4)
+	assert.Empty(t, config.UserRules)
+	assert.Empty(t, config.Filtering.UserRules)
+
+	// Imported rewrite must be normalized and active immediately without restart.
+	res, err := globalContext.filters.CheckHost("test.local", dns.TypeA, &filtering.Settings{
+		ProtectionEnabled: true,
+		FilteringEnabled:  true,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, filtering.Rewritten, res.Reason)
+	assert.Equal(t, []netip.Addr{netip.MustParseAddr("192.168.1.55")}, res.IPList)
 }

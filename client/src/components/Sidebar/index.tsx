@@ -166,6 +166,7 @@ export const Sidebar = ({ isMobileOpen, closeMobile }: SidebarProps) => {
         currentPath.startsWith('/dns') ||
         currentPath.startsWith('/encryption') ||
         currentPath.startsWith('/notifications') ||
+        currentPath.startsWith('/sync') ||
         currentPath.startsWith('/clients') ||
         currentPath.startsWith('/dhcp');
 
@@ -328,6 +329,7 @@ export const Sidebar = ({ isMobileOpen, closeMobile }: SidebarProps) => {
                                     <NavLink to={SETTINGS_URLS.dns} className="app-sidebar__sublink" activeClassName="app-sidebar__sublink--active" onClick={handleLinkClick}><Trans>dns_settings</Trans></NavLink>
                                     <NavLink to={SETTINGS_URLS.encryption} className="app-sidebar__sublink" activeClassName="app-sidebar__sublink--active" onClick={handleLinkClick}><Trans>encryption_settings</Trans></NavLink>
                                     <NavLink to={SETTINGS_URLS.notifications} className="app-sidebar__sublink" activeClassName="app-sidebar__sublink--active" onClick={handleLinkClick}><Trans>notifications_settings</Trans></NavLink>
+                                    <NavLink to={SETTINGS_URLS.sync} className="app-sidebar__sublink" activeClassName="app-sidebar__sublink--active" onClick={handleLinkClick}><Trans>cluster_sync_settings</Trans></NavLink>
                                     <NavLink to={SETTINGS_URLS.dhcp} className="app-sidebar__sublink" activeClassName="app-sidebar__sublink--active" onClick={handleLinkClick}><Trans>dhcp_settings</Trans></NavLink>
                                     <NavLink to={SETTINGS_URLS.clients} className="app-sidebar__sublink" activeClassName="app-sidebar__sublink--active" onClick={handleLinkClick}><Trans>client_settings</Trans></NavLink>
                                 </div>
@@ -337,6 +339,7 @@ export const Sidebar = ({ isMobileOpen, closeMobile }: SidebarProps) => {
                                     <NavLink to={SETTINGS_URLS.dns} className="app-sidebar__sublink" activeClassName="app-sidebar__sublink--active" onClick={handleLinkClick}><Trans>dns_settings</Trans></NavLink>
                                     <NavLink to={SETTINGS_URLS.encryption} className="app-sidebar__sublink" activeClassName="app-sidebar__sublink--active" onClick={handleLinkClick}><Trans>encryption_settings</Trans></NavLink>
                                     <NavLink to={SETTINGS_URLS.notifications} className="app-sidebar__sublink" activeClassName="app-sidebar__sublink--active" onClick={handleLinkClick}><Trans>notifications_settings</Trans></NavLink>
+                                    <NavLink to={SETTINGS_URLS.sync} className="app-sidebar__sublink" activeClassName="app-sidebar__sublink--active" onClick={handleLinkClick}><Trans>cluster_sync_settings</Trans></NavLink>
                                     <NavLink to={SETTINGS_URLS.dhcp} className="app-sidebar__sublink" activeClassName="app-sidebar__sublink--active" onClick={handleLinkClick}><Trans>dhcp_settings</Trans></NavLink>
                                     <NavLink to={SETTINGS_URLS.clients} className="app-sidebar__sublink" activeClassName="app-sidebar__sublink--active" onClick={handleLinkClick}><Trans>client_settings</Trans></NavLink>
                                 </div>

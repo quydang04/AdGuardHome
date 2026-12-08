@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import classNames from 'classnames';
 
 import './CustomDropdownSelect.css';
@@ -26,9 +27,71 @@ export const CustomDropdownSelect = <T extends string = string>({
     disabled = false,
 }: CustomDropdownSelectProps<T>) => {
     const [isOpen, setIsOpen] = useState(false);
+    const [menuStyle, setMenuStyle] = useState<React.CSSProperties>({});
     const wrapRef = useRef<HTMLDivElement>(null);
+    const triggerRef = useRef<HTMLButtonElement>(null);
+    const menuRef = useRef<HTMLDivElement>(null);
 
     const activeOption = options.find((opt) => opt.value === value) || options[0];
+
+    const updatePosition = useCallback(() => {
+        if (!triggerRef.current || typeof window === 'undefined') {
+            return;
+        }
+        const rect = triggerRef.current.getBoundingClientRect();
+        const margin = 12;
+        const gap = 6;
+        const spaceBelow = window.innerHeight - rect.bottom - margin;
+        const spaceAbove = rect.top - margin;
+        const openUpward = spaceBelow < 220 && spaceAbove > spaceBelow;
+        const maxHeight = Math.min(280, Math.max(120, openUpward ? spaceAbove : spaceBelow));
+
+        if (openUpward) {
+            setMenuStyle({
+                position: 'fixed',
+                left: rect.left,
+                width: rect.width,
+                bottom: window.innerHeight - rect.top + gap,
+                top: 'auto',
+                right: 'auto',
+                maxHeight,
+                zIndex: 9999,
+            });
+        } else {
+            setMenuStyle({
+                position: 'fixed',
+                left: rect.left,
+                width: rect.width,
+                top: rect.bottom + gap,
+                bottom: 'auto',
+                right: 'auto',
+                maxHeight,
+                zIndex: 9999,
+            });
+        }
+    }, []);
+
+    useLayoutEffect(() => {
+        if (!isOpen) {
+            return undefined;
+        }
+        updatePosition();
+
+        const handleReposition = (e: Event) => {
+            if (menuRef.current && e.target instanceof Node && menuRef.current.contains(e.target)) {
+                return;
+            }
+            updatePosition();
+        };
+
+        window.addEventListener('resize', handleReposition);
+        window.addEventListener('scroll', handleReposition, true);
+
+        return () => {
+            window.removeEventListener('resize', handleReposition);
+            window.removeEventListener('scroll', handleReposition, true);
+        };
+    }, [isOpen, updatePosition]);
 
     useEffect(() => {
         if (!isOpen) {
@@ -36,7 +99,10 @@ export const CustomDropdownSelect = <T extends string = string>({
         }
 
         const handlePointerDown = (e: Event) => {
-            if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+            const target = e.target as Node;
+            const insideTrigger = wrapRef.current && wrapRef.current.contains(target);
+            const insideMenu = menuRef.current && menuRef.current.contains(target);
+            if (!insideTrigger && !insideMenu) {
                 setIsOpen(false);
             }
         };
@@ -56,9 +122,50 @@ export const CustomDropdownSelect = <T extends string = string>({
         };
     }, [isOpen]);
 
+    const menuNode = isOpen ? (
+        <div ref={menuRef} className="custom-dd-select__menu" role="listbox" style={menuStyle}>
+            {options.map((opt) => {
+                const isSelected = opt.value === value;
+                return (
+                    <button
+                        key={opt.value}
+                        type="button"
+                        role="option"
+                        aria-selected={isSelected}
+                        className={classNames('custom-dd-select__option', {
+                            'custom-dd-select__option--active': isSelected,
+                        })}
+                        onClick={() => {
+                            setIsOpen(false);
+                            if (opt.value !== value) {
+                                onChange(opt.value);
+                            }
+                        }}>
+                        <span className="custom-dd-select__option-label">{opt.label}</span>
+                        {isSelected && (
+                            <svg
+                                width="16"
+                                height="16"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="2.5"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                className="custom-dd-select__check">
+                                <polyline points="20 6 9 17 4 12" />
+                            </svg>
+                        )}
+                    </button>
+                );
+            })}
+        </div>
+    ) : null;
+
     return (
         <div ref={wrapRef} className={classNames('custom-dd-select', className)}>
             <button
+                ref={triggerRef}
                 id={id}
                 type="button"
                 disabled={disabled}
@@ -85,45 +192,7 @@ export const CustomDropdownSelect = <T extends string = string>({
                 </svg>
             </button>
 
-            {isOpen && (
-                <div className="custom-dd-select__menu" role="listbox">
-                    {options.map((opt) => {
-                        const isSelected = opt.value === value;
-                        return (
-                            <button
-                                key={opt.value}
-                                type="button"
-                                role="option"
-                                aria-selected={isSelected}
-                                className={classNames('custom-dd-select__option', {
-                                    'custom-dd-select__option--active': isSelected,
-                                })}
-                                onClick={() => {
-                                    setIsOpen(false);
-                                    if (opt.value !== value) {
-                                        onChange(opt.value);
-                                    }
-                                }}>
-                                <span className="custom-dd-select__option-label">{opt.label}</span>
-                                {isSelected && (
-                                    <svg
-                                        width="16"
-                                        height="16"
-                                        viewBox="0 0 24 24"
-                                        fill="none"
-                                        stroke="currentColor"
-                                        strokeWidth="2.5"
-                                        strokeLinecap="round"
-                                        strokeLinejoin="round"
-                                        className="custom-dd-select__check">
-                                        <polyline points="20 6 9 17 4 12" />
-                                    </svg>
-                                )}
-                            </button>
-                        );
-                    })}
-                </div>
-            )}
+            {menuNode && (typeof document !== 'undefined' ? createPortal(menuNode, document.body) : menuNode)}
         </div>
     );
 };

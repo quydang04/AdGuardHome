@@ -40,6 +40,7 @@ export const setStatsViewInterval = createAction('SET_STATS_VIEW_INTERVAL');
 export const getStatsRequest = createAction('GET_STATS_REQUEST');
 export const getStatsFailure = createAction('GET_STATS_FAILURE');
 export const getStatsSuccess = createAction('GET_STATS_SUCCESS');
+export const getUpstreamsInfoSuccess = createAction('GET_UPSTREAMS_INFO_SUCCESS');
 
 export const getStats = (recentOverride?: number | null) => async (dispatch: any, getState?: any) => {
     dispatch(getStatsRequest());
@@ -55,18 +56,38 @@ export const getStats = (recentOverride?: number | null) => async (dispatch: any
         const clients = await apiClient.searchClients(clientsParams);
         const topClientsWithInfo = addClientInfo(normalizedTopClients, clients, 'name');
 
+        const topUpstreamsResponses = normalizeTopStats(stats.top_upstreams_responses);
+        const topUpstreamsAvgTime = normalizeTopStats(stats.top_upstreams_avg_time);
+
         const normalizedStats = {
             ...stats,
             top_blocked_domains: normalizeTopStats(stats.top_blocked_domains),
             top_clients: topClientsWithInfo,
             top_queried_domains: normalizeTopStats(stats.top_queried_domains),
             avg_processing_time: secondsToMilliseconds(stats.avg_processing_time),
-            top_upstreams_responses: normalizeTopStats(stats.top_upstreams_responses),
-            top_upstrems_avg_time: normalizeTopStats(stats.top_upstreams_avg_time),
+            top_upstreams_responses: topUpstreamsResponses,
+            top_upstrems_avg_time: topUpstreamsAvgTime,
             top_blocked_filter_lists: normalizeTopStats(stats.top_blocked_filter_lists),
         };
 
         dispatch(getStatsSuccess(normalizedStats));
+
+        const upstreamSet = new Set<string>();
+        [...topUpstreamsResponses, ...topUpstreamsAvgTime].forEach((item: any) => {
+            if (item?.name) {
+                upstreamSet.add(item.name);
+            }
+        });
+        if (upstreamSet.size > 0) {
+            apiClient
+                .getUpstreamsInfo(Array.from(upstreamSet))
+                .then((res: any) => {
+                    if (res?.upstreams) {
+                        dispatch(getUpstreamsInfoSuccess(res.upstreams));
+                    }
+                })
+                .catch(() => {});
+        }
     } catch (error) {
         dispatch(addErrorToast({ error }));
         dispatch(getStatsFailure());
