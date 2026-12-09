@@ -532,30 +532,30 @@ button:focus-visible,
     color: #0f172a !important;
 }
 
-select.form-control:not(.custom-select--logs),
-.custom-select:not(.custom-select--logs) {
+select.form-control,
+.custom-select {
     appearance: none !important;
     -webkit-appearance: none !important;
     -moz-appearance: none !important;
     height: auto !important;
     min-height: 42px !important;
     line-height: 1.4 !important;
-    padding: 0.6rem 2.5rem 0.6rem 1rem !important;
+    padding: 0.55rem 2.5rem 0.55rem 1rem !important;
     border-radius: 10px !important;
     background-repeat: no-repeat !important;
     background-position: right 14px center !important;
     background-size: 14px 14px !important;
 }
 
-[data-theme='dark'] select.form-control:not(.custom-select--logs),
-[data-theme='dark'] .custom-select:not(.custom-select--logs) {
+[data-theme='dark'] select.form-control,
+[data-theme='dark'] .custom-select {
     background-color: #3d3d3d !important;
     background-image: url("data:image/svg+xml;charset=utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23cbd5e1' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E") !important;
     color: #ffffff !important;
 }
 
-[data-theme='light'] select.form-control:not(.custom-select--logs),
-[data-theme='light'] .custom-select:not(.custom-select--logs) {
+[data-theme='light'] select.form-control,
+[data-theme='light'] .custom-select {
     background-color: #ffffff !important;
     background-image: url("data:image/svg+xml;charset=utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E") !important;
     color: #0f172a !important;
@@ -1028,54 +1028,90 @@ label,
 /* Logs Row Overrides */
 .logs__row {
     border-bottom: 1px solid var(--border-color) !important;
-    transition: background-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease !important;
-    border-radius: 8px;
-    margin: 4px 6px;
+    transition: background-color 0.15s ease, border-color 0.15s ease !important;
+    border-radius: 0 !important;
+    margin: 0 !important;
+}
+
+.logs__table .logs__row {
+    margin: 0 12px 8px 12px !important;
+    border: 1px solid var(--border-color) !important;
+    border-radius: 10px !important;
+    box-shadow: none !important;
+}
+
+.logs__table .logs__row:last-child {
+    margin-bottom: 0 !important;
 }
 
 .logs__row:hover {
-    transform: translateX(2px);
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.03);
+    background-color: rgba(100, 116, 139, 0.04);
 }
 
 .logs__table {
     border-radius: var(--mdui-shape-medium) !important;
     border: 1px solid var(--border-color) !important;
-    padding: 4px 0 !important;
+    padding: 0 0 12px 0 !important;
     background-color: var(--card-bgcolor) !important;
+    box-shadow: none !important;
     contain: layout style;
+    overflow: hidden !important;
 }
 
 .logs__row--blue {
-    background-color: rgba(99, 102, 241, 0.04) !important;
+    background-color: rgba(99, 102, 241, 0.05) !important;
+    border-color: rgba(99, 102, 241, 0.22) !important;
 }
 .logs__row--blue:hover {
-    background-color: rgba(99, 102, 241, 0.08) !important;
+    background-color: rgba(99, 102, 241, 0.09) !important;
 }
 
 .logs__row--green {
-    background-color: rgba(16, 185, 129, 0.04) !important;
+    background-color: rgba(16, 185, 129, 0.05) !important;
+    border-color: rgba(16, 185, 129, 0.22) !important;
 }
 .logs__row--green:hover {
-    background-color: rgba(16, 185, 129, 0.08) !important;
+    background-color: rgba(16, 185, 129, 0.09) !important;
 }
 
 .logs__row--red {
-    background-color: rgba(239, 68, 68, 0.04) !important;
+    background-color: rgba(239, 68, 68, 0.05) !important;
+    border-color: rgba(239, 68, 68, 0.24) !important;
 }
 .logs__row--red:hover {
-    background-color: rgba(239, 68, 68, 0.08) !important;
+    background-color: rgba(239, 68, 68, 0.09) !important;
 }
 
 .logs__row--yellow {
-    background-color: rgba(245, 158, 11, 0.04) !important;
+    background-color: rgba(245, 158, 11, 0.05) !important;
+    border-color: rgba(245, 158, 11, 0.24) !important;
 }
 .logs__row--yellow:hover {
-    background-color: rgba(245, 158, 11, 0.08) !important;
+    background-color: rgba(245, 158, 11, 0.09) !important;
 }
 
 .logs__row--white {
-    background-color: transparent !important;
+    background-color: var(--card-bgcolor) !important;
+}
+[data-theme='dark'] .logs__row--white:hover {
+    background-color: rgba(255, 255, 255, 0.03) !important;
+}
+
+@media screen and (max-width: 991.98px) {
+    .logs__table {
+        display: flex !important;
+        flex-direction: column !important;
+        gap: 10px !important;
+        background-color: transparent !important;
+        border: none !important;
+        border-radius: 0 !important;
+        padding: 0 !important;
+    }
+
+    .logs__table .logs__row {
+        margin: 0 !important;
+        border-radius: 12px !important;
+    }
 }
 
 .logs__text {
@@ -1328,22 +1364,6 @@ body {
     }
 }
 
-/* Search bar styling inside query logs on mobile */
-@media screen and (max-width: 767.98px) {
-    .field__search {
-        flex-direction: column !important;
-        gap: 0.75rem !important;
-    }
-    .form-control--search {
-        padding: 0.55rem 1rem 0.55rem 2.5rem !important;
-        height: auto !important;
-    }
-    .logs__refresh {
-        margin-left: 0 !important;
-        align-self: flex-end;
-    }
-}
-
 /* Global prevention of icon rotation/spinning on hover */
 .btn:hover svg,
 .btn:hover .icons,
@@ -1394,6 +1414,33 @@ button:hover .icon {
     box-shadow: none !important;
 }
 
+/* Search bar & filter select styling inside query logs */
+.form-control--container {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 0.625rem !important;
+    width: 100% !important;
+    flex: 1 1 100% !important;
+}
+
+.field__select {
+    width: 100% !important;
+    margin-top: 0 !important;
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+}
+
+.custom-select--logs {
+    width: 100% !important;
+    min-height: 42px !important;
+    height: 42px !important;
+}
+
+.logs__refresh {
+    margin-left: 0 !important;
+    top: 0 !important;
+}
+
 /* Beautiful modern green refresh button in query logs */
 .logs__refresh {
     display: inline-flex !important;
@@ -1404,47 +1451,44 @@ button:hover .icon {
     padding: 0 !important;
     min-width: auto !important;
     border-radius: 50% !important;
-    background: rgba(16, 185, 129, 0.1) !important;
-    border: none !important;
+    background: rgba(16, 185, 129, 0.12) !important;
+    border: 1px solid rgba(16, 185, 129, 0.25) !important;
     color: var(--btn-success-bgcolor) !important;
     transition: all 0.2s ease !important;
+    flex-shrink: 0 !important;
 }
 
 .logs__refresh:hover {
     background: var(--btn-success-bgcolor) !important;
+    border-color: var(--btn-success-bgcolor) !important;
     color: #ffffff !important;
     transform: scale(1.05);
 }
 
 .logs__refresh svg {
-    width: 1.25rem !important;
-    height: 1.25rem !important;
+    width: 1.15rem !important;
+    height: 1.15rem !important;
 }
 
 /* Desktop-specific adjustments for logs refresh and filters alignment */
 @media screen and (min-width: 768px) {
-    .logs__refresh {
-        margin-left: 0.75rem !important;
-    }
     .form-control--container {
-        display: flex !important;
         flex-direction: row !important;
         flex-wrap: nowrap !important;
         align-items: center !important;
         gap: 0.75rem !important;
+        width: auto !important;
+        flex: 1 1 460px !important;
     }
     .field__search {
         width: auto !important;
-        flex-grow: 1 !important;
+        flex: 1 1 auto !important;
+        min-width: 220px !important;
     }
     .field__select {
+        width: auto !important;
+        min-width: 210px !important;
         flex-shrink: 0 !important;
-    }
-    .custom-select--logs {
-        height: 2.5rem !important;
-    }
-    .custom-select__arrow--left {
-        background-position: 8px center !important;
     }
 }
 
@@ -1457,9 +1501,10 @@ button:hover .icon {
 
 .form-control--search {
     width: 100% !important;
-    padding-left: 2.75rem !important;
-    padding-right: 4.75rem !important; /* space for clear & tooltip icons */
-    height: 2.5rem !important;
+    padding: 0 4.5rem 0 2.65rem !important;
+    height: 42px !important;
+    min-height: 42px !important;
+    line-height: 1.4 !important;
 }
 
 /* Position magnifier icon */

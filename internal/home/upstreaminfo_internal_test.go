@@ -141,3 +141,42 @@ func TestResolveUpstreamsInfo(t *testing.T) {
 	assert.Equal(t, "Hong Kong", cf.City)
 	assert.Equal(t, "HK", cf.CountryCode)
 }
+
+func TestExtractGoogle1e100PoP(t *testing.T) {
+	t.Parallel()
+
+	pop, loc, ok := extractGoogle1e100PoP("sin11s02-in-f4.1e100.net.")
+	require.True(t, ok)
+	assert.Equal(t, "SIN", pop)
+	assert.Equal(t, "Singapore", loc.city)
+	assert.Equal(t, "SG", loc.countryCode)
+
+	_, _, ok = extractGoogle1e100PoP("dns.google")
+	assert.False(t, ok)
+}
+
+func TestCloudflareTraceIPv4Fallback(t *testing.T) {
+	t.Parallel()
+
+	deps := &upstreamResolverDeps{
+		httpClient: &http.Client{
+			Transport: stubRoundTripper(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Host == "cloudflare-dns.com" {
+					return nil, context.DeadlineExceeded
+				}
+				if req.URL.Host == "1.1.1.1" {
+					return stubResp(http.StatusOK, "colo=SGN\n"), nil
+				}
+				return stubResp(http.StatusNotFound, ""), nil
+			}),
+		},
+	}
+
+	got := resolveUpstreamsInfo(context.Background(), []string{"1.1.1.1"}, deps)
+	cf := got["1.1.1.1"]
+	require.NotNil(t, cf)
+	assert.Equal(t, "Cloudflare", cf.Provider)
+	assert.Equal(t, "SGN", cf.PoP)
+	assert.Equal(t, "Ho Chi Minh City", cf.City)
+	assert.Equal(t, "VN", cf.CountryCode)
+}

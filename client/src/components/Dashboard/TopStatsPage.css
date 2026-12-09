@@ -290,9 +290,12 @@
 }
 
 .top-stats-item-card__subtitle {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
     font-size: 13px;
     color: var(--scolor, #9ca3af);
-    margin-top: -4px;
+    margin-top: -2px;
     overflow-wrap: anywhere;
 }
 

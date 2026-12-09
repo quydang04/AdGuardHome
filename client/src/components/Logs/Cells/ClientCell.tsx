@@ -80,13 +80,10 @@ const ClientCell = ({ client, client_id, client_info, domain, reason }: ClientCe
     const clientIds = clients.map((c: any) => c.ids).flat();
 
     const nameClass = classNames('w-90 o-hidden d-flex flex-column', {
-        'mt-2': isDetailed && !client_info?.name && !whoisAvailable,
         'white-space--nowrap': isDetailed,
     });
 
-    const hintClass = classNames('icons mr-4 icon--24 logs__question icon--lightgray', {
-        'my-3': isDetailed,
-    });
+    const hintClass = 'icons icon--20 logs__question icon--lightgray';
 
     const renderBlockingButton = (isFiltered: any, domain: any) => {
         const buttonType = isFiltered ? BLOCK_ACTIONS.UNBLOCK : BLOCK_ACTIONS.BLOCK;
@@ -229,7 +226,7 @@ const ClientCell = ({ client, client_id, client_info, domain, reason }: ClientCe
                 </div>
                 {isDetailed && clientName && !whoisAvailable && (
                     <Link
-                        className="detailed-info d-none d-sm-block logs__text logs__text--link logs__text--client"
+                        className="detailed-info logs__text logs__text--link logs__text--client"
                         to={`logs?search="${encodeURIComponent(clientName)}"`}
                         title={clientName}>
                         {clientName}

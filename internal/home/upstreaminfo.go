@@ -3,6 +3,8 @@ package home
 import (
 	"cmp"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"io"
 	"net"
@@ -23,11 +25,14 @@ import (
 )
 
 const (
-	upstreamInfoCacheTTL      = 30 * time.Minute
-	upstreamInfoProbeTimeout  = 3 * time.Second
-	upstreamInfoMaxBatch      = 24
-	upstreamInfoMaxConcurrent = 6
-	upstreamInfoMaxBodyBytes  = 16 * 1024
+	upstreamInfoCacheTTL        = 30 * time.Minute
+	upstreamInfoFailureCacheTTL = 1 * time.Minute
+	upstreamInfoProbeTimeout    = 7 * time.Second
+	upstreamInfoStepTimeout     = 2500 * time.Millisecond
+	upstreamInfoGeoTimeout      = 3500 * time.Millisecond
+	upstreamInfoMaxBatch        = 24
+	upstreamInfoMaxConcurrent   = 6
+	upstreamInfoMaxBodyBytes    = 16 * 1024
 )
 
 type upstreamInfoReq struct {
@@ -128,15 +133,35 @@ var iataLocations = map[string]iataLocation{
 	"NRT": {city: "Tokyo", country: "Japan", countryCode: "JP"},
 	"HND": {city: "Tokyo", country: "Japan", countryCode: "JP"},
 	"TYO": {city: "Tokyo", country: "Japan", countryCode: "JP"},
+	"TOK": {city: "Tokyo", country: "Japan", countryCode: "JP"},
 	"KIX": {city: "Osaka", country: "Japan", countryCode: "JP"},
 	"OSA": {city: "Osaka", country: "Japan", countryCode: "JP"},
 	"FUK": {city: "Fukuoka", country: "Japan", countryCode: "JP"},
+	"OKA": {city: "Okinawa", country: "Japan", countryCode: "JP"},
+	"CTS": {city: "Sapporo", country: "Japan", countryCode: "JP"},
 	"ICN": {city: "Seoul", country: "South Korea", countryCode: "KR"},
 	"SEL": {city: "Seoul", country: "South Korea", countryCode: "KR"},
+	"PUS": {city: "Busan", country: "South Korea", countryCode: "KR"},
 	"BKK": {city: "Bangkok", country: "Thailand", countryCode: "TH"},
+	"CNX": {city: "Chiang Mai", country: "Thailand", countryCode: "TH"},
 	"KUL": {city: "Kuala Lumpur", country: "Malaysia", countryCode: "MY"},
+	"PEN": {city: "Penang", country: "Malaysia", countryCode: "MY"},
+	"JHB": {city: "Johor Bahru", country: "Malaysia", countryCode: "MY"},
 	"CGK": {city: "Jakarta", country: "Indonesia", countryCode: "ID"},
+	"DPS": {city: "Denpasar", country: "Indonesia", countryCode: "ID"},
+	"SUB": {city: "Surabaya", country: "Indonesia", countryCode: "ID"},
 	"MNL": {city: "Manila", country: "Philippines", countryCode: "PH"},
+	"CEB": {city: "Cebu", country: "Philippines", countryCode: "PH"},
+	"PNH": {city: "Phnom Penh", country: "Cambodia", countryCode: "KH"},
+	"VTE": {city: "Vientiane", country: "Laos", countryCode: "LA"},
+	"RGN": {city: "Yangon", country: "Myanmar", countryCode: "MM"},
+	"KTM": {city: "Kathmandu", country: "Nepal", countryCode: "NP"},
+	"SZX": {city: "Shenzhen", country: "China", countryCode: "CN"},
+	"CAN": {city: "Guangzhou", country: "China", countryCode: "CN"},
+	"PVG": {city: "Shanghai", country: "China", countryCode: "CN"},
+	"SHA": {city: "Shanghai", country: "China", countryCode: "CN"},
+	"PEK": {city: "Beijing", country: "China", countryCode: "CN"},
+	"CTU": {city: "Chengdu", country: "China", countryCode: "CN"},
 	"BOM": {city: "Mumbai", country: "India", countryCode: "IN"},
 	"DEL": {city: "New Delhi", country: "India", countryCode: "IN"},
 	"BLR": {city: "Bengaluru", country: "India", countryCode: "IN"},
@@ -150,10 +175,23 @@ var iataLocations = map[string]iataLocation{
 	"AKL": {city: "Auckland", country: "New Zealand", countryCode: "NZ"},
 	"DXB": {city: "Dubai", country: "UAE", countryCode: "AE"},
 	"DOH": {city: "Doha", country: "Qatar", countryCode: "QA"},
+	"RUH": {city: "Riyadh", country: "Saudi Arabia", countryCode: "SA"},
+	"JED": {city: "Jeddah", country: "Saudi Arabia", countryCode: "SA"},
+	"BAH": {city: "Manama", country: "Bahrain", countryCode: "BH"},
+	"KWI": {city: "Kuwait City", country: "Kuwait", countryCode: "KW"},
+	"MCT": {city: "Muscat", country: "Oman", countryCode: "OM"},
+	"AMM": {city: "Amman", country: "Jordan", countryCode: "JO"},
 	"TLV": {city: "Tel Aviv", country: "Israel", countryCode: "IL"},
 	"DAC": {city: "Dhaka", country: "Bangladesh", countryCode: "BD"},
 	"KHI": {city: "Karachi", country: "Pakistan", countryCode: "PK"},
+	"ISB": {city: "Islamabad", country: "Pakistan", countryCode: "PK"},
+	"LHE": {city: "Lahore", country: "Pakistan", countryCode: "PK"},
 	"CMB": {city: "Colombo", country: "Sri Lanka", countryCode: "LK"},
+	"TAS": {city: "Tashkent", country: "Uzbekistan", countryCode: "UZ"},
+	"ALA": {city: "Almaty", country: "Kazakhstan", countryCode: "KZ"},
+	"EVN": {city: "Yerevan", country: "Armenia", countryCode: "AM"},
+	"TBS": {city: "Tbilisi", country: "Georgia", countryCode: "GE"},
+	"GYD": {city: "Baku", country: "Azerbaijan", countryCode: "AZ"},
 
 	// Europe
 	"LHR": {city: "London", country: "United Kingdom", countryCode: "GB"},
@@ -165,10 +203,13 @@ var iataLocations = map[string]iataLocation{
 	"BER": {city: "Berlin", country: "Germany", countryCode: "DE"},
 	"DUS": {city: "Dusseldorf", country: "Germany", countryCode: "DE"},
 	"HAM": {city: "Hamburg", country: "Germany", countryCode: "DE"},
+	"FSN": {city: "Falkenstein", country: "Germany", countryCode: "DE"},
+	"NBG": {city: "Nuremberg", country: "Germany", countryCode: "DE"},
 	"CDG": {city: "Paris", country: "France", countryCode: "FR"},
 	"PAR": {city: "Paris", country: "France", countryCode: "FR"},
 	"MRS": {city: "Marseille", country: "France", countryCode: "FR"},
 	"LYS": {city: "Lyon", country: "France", countryCode: "FR"},
+	"LUX": {city: "Luxembourg", country: "Luxembourg", countryCode: "LU"},
 	"ZRH": {city: "Zurich", country: "Switzerland", countryCode: "CH"},
 	"GVA": {city: "Geneva", country: "Switzerland", countryCode: "CH"},
 	"VIE": {city: "Vienna", country: "Austria", countryCode: "AT"},
@@ -192,17 +233,26 @@ var iataLocations = map[string]iataLocation{
 	"SOF": {city: "Sofia", country: "Bulgaria", countryCode: "BG"},
 	"BUD": {city: "Budapest", country: "Hungary", countryCode: "HU"},
 	"IST": {city: "Istanbul", country: "Turkey", countryCode: "TR"},
+	"VNO": {city: "Vilnius", country: "Lithuania", countryCode: "LT"},
+	"RIX": {city: "Riga", country: "Latvia", countryCode: "LV"},
+	"TLL": {city: "Tallinn", country: "Estonia", countryCode: "EE"},
+	"KBP": {city: "Kyiv", country: "Ukraine", countryCode: "UA"},
+	"ZAG": {city: "Zagreb", country: "Croatia", countryCode: "HR"},
+	"BEG": {city: "Belgrade", country: "Serbia", countryCode: "RS"},
 
 	// Americas
 	"IAD": {city: "Ashburn", country: "United States", countryCode: "US"},
+	"WAS": {city: "Ashburn", country: "United States", countryCode: "US"},
 	"DCA": {city: "Washington", country: "United States", countryCode: "US"},
 	"EWR": {city: "Newark", country: "United States", countryCode: "US"},
 	"JFK": {city: "New York", country: "United States", countryCode: "US"},
 	"NYC": {city: "New York", country: "United States", countryCode: "US"},
 	"ORD": {city: "Chicago", country: "United States", countryCode: "US"},
+	"CHI": {city: "Chicago", country: "United States", countryCode: "US"},
 	"ATL": {city: "Atlanta", country: "United States", countryCode: "US"},
 	"MIA": {city: "Miami", country: "United States", countryCode: "US"},
 	"DFW": {city: "Dallas", country: "United States", countryCode: "US"},
+	"DAL": {city: "Dallas", country: "United States", countryCode: "US"},
 	"IAH": {city: "Houston", country: "United States", countryCode: "US"},
 	"DEN": {city: "Denver", country: "United States", countryCode: "US"},
 	"LAX": {city: "Los Angeles", country: "United States", countryCode: "US"},
@@ -211,14 +261,31 @@ var iataLocations = map[string]iataLocation{
 	"SEA": {city: "Seattle", country: "United States", countryCode: "US"},
 	"BOS": {city: "Boston", country: "United States", countryCode: "US"},
 	"PHX": {city: "Phoenix", country: "United States", countryCode: "US"},
+	"LAS": {city: "Las Vegas", country: "United States", countryCode: "US"},
+	"SLC": {city: "Salt Lake City", country: "United States", countryCode: "US"},
+	"DTW": {city: "Detroit", country: "United States", countryCode: "US"},
+	"MSP": {city: "Minneapolis", country: "United States", countryCode: "US"},
+	"CLT": {city: "Charlotte", country: "United States", countryCode: "US"},
+	"RDU": {city: "Raleigh", country: "United States", countryCode: "US"},
+	"TPA": {city: "Tampa", country: "United States", countryCode: "US"},
+	"SAN": {city: "San Diego", country: "United States", countryCode: "US"},
+	"PDX": {city: "Portland", country: "United States", countryCode: "US"},
+	"HNL": {city: "Honolulu", country: "United States", countryCode: "US"},
 	"YYZ": {city: "Toronto", country: "Canada", countryCode: "CA"},
+	"YTO": {city: "Toronto", country: "Canada", countryCode: "CA"},
 	"YUL": {city: "Montreal", country: "Canada", countryCode: "CA"},
+	"BHS": {city: "Beauharnois", country: "Canada", countryCode: "CA"},
 	"YVR": {city: "Vancouver", country: "Canada", countryCode: "CA"},
+	"YYC": {city: "Calgary", country: "Canada", countryCode: "CA"},
 	"MEX": {city: "Mexico City", country: "Mexico", countryCode: "MX"},
+	"QRO": {city: "Queretaro", country: "Mexico", countryCode: "MX"},
+	"PTY": {city: "Panama City", country: "Panama", countryCode: "PA"},
+	"SJO": {city: "San Jose", country: "Costa Rica", countryCode: "CR"},
 	"GRU": {city: "Sao Paulo", country: "Brazil", countryCode: "BR"},
 	"GIG": {city: "Rio de Janeiro", country: "Brazil", countryCode: "BR"},
 	"SCL": {city: "Santiago", country: "Chile", countryCode: "CL"},
 	"BOG": {city: "Bogota", country: "Colombia", countryCode: "CO"},
+	"LIM": {city: "Lima", country: "Peru", countryCode: "PE"},
 	"EZE": {city: "Buenos Aires", country: "Argentina", countryCode: "AR"},
 
 	// Africa
@@ -226,26 +293,79 @@ var iataLocations = map[string]iataLocation{
 	"CPT": {city: "Cape Town", country: "South Africa", countryCode: "ZA"},
 	"CAI": {city: "Cairo", country: "Egypt", countryCode: "EG"},
 	"NBO": {city: "Nairobi", country: "Kenya", countryCode: "KE"},
+	"LOS": {city: "Lagos", country: "Nigeria", countryCode: "NG"},
+}
+
+type dnsServerBootstrap struct{}
+
+func (dnsServerBootstrap) LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error) {
+	if srv := globalContext.dnsServer; srv != nil {
+		if ips, err := srv.Resolve(ctx, network, host); err == nil && len(ips) > 0 {
+			return ips, nil
+		}
+	}
+
+	return net.DefaultResolver.LookupNetIP(ctx, network, host)
 }
 
 type upstreamResolverDeps struct {
-	httpClient *http.Client
-	queryID    func(ctx context.Context, ups string) (string, error)
-	lookupGeo  func(ctx context.Context, ip netip.Addr) (*whois.Info, error)
-	resolveIP  func(ctx context.Context, host string) (netip.Addr, error)
-	cache      *upstreamInfoCache
+	httpClient   *http.Client
+	queryID      func(ctx context.Context, ups string) (string, error)
+	queryGoogle  func(ctx context.Context, ups string) (netip.Addr, error)
+	lookupGeo    func(ctx context.Context, ip netip.Addr) (*whois.Info, error)
+	resolveIP    func(ctx context.Context, host string) (netip.Addr, error)
+	resolvePTR   func(ctx context.Context, ip netip.Addr) string
+	cache        *upstreamInfoCache
 }
 
-func defaultUpstreamResolverDeps() *upstreamResolverDeps {
-	hc := &http.Client{Timeout: upstreamInfoProbeTimeout}
+func defaultUpstreamResolverDeps(tlsMgr *tlsManager) *upstreamResolverDeps {
+	dialContext := (&net.Dialer{Timeout: upstreamInfoStepTimeout}).DialContext
+	if globalContext.dnsServer != nil {
+		dialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if srv := globalContext.dnsServer; srv != nil {
+				return srv.DialContext(ctx, network, addr)
+			}
+			return (&net.Dialer{Timeout: upstreamInfoStepTimeout}).DialContext(ctx, network, addr)
+		}
+	}
+
+	var rootCAs *x509.CertPool
+	if tlsMgr != nil {
+		rootCAs = tlsMgr.rootCerts
+	}
+
+	tr := &http.Transport{
+		DialContext:         dialContext,
+		Proxy:               httpProxy,
+		TLSHandshakeTimeout: upstreamInfoStepTimeout,
+		IdleConnTimeout:     30 * time.Second,
+	}
+	if rootCAs != nil {
+		tr.TLSClientConfig = &tls.Config{
+			RootCAs:    rootCAs,
+			MinVersion: tls.VersionTLS12,
+		}
+	}
+
+	hc := &http.Client{
+		Timeout:   5 * time.Second,
+		Transport: tr,
+	}
+
 	return &upstreamResolverDeps{
 		httpClient: hc,
-		queryID:    queryUpstreamServerID,
+		queryID: func(ctx context.Context, ups string) (string, error) {
+			return queryUpstreamServerID(ctx, ups, rootCAs)
+		},
+		queryGoogle: func(ctx context.Context, ups string) (netip.Addr, error) {
+			return queryGoogleEgressIPViaUpstream(ctx, ups, rootCAs)
+		},
 		lookupGeo: func(ctx context.Context, ip netip.Addr) (*whois.Info, error) {
 			return whois.LookupGeoIP(ctx, hc, ip)
 		},
-		resolveIP: resolveUpstreamHostIP,
-		cache:     defaultUpstreamCache,
+		resolveIP:  resolveUpstreamHostIP,
+		resolvePTR: resolveIPPTR,
+		cache:      defaultUpstreamCache,
 	}
 }
 
@@ -262,7 +382,7 @@ func (web *webAPI) handleUpstreamsInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	out := resolveUpstreamsInfo(ctx, req.Upstreams, defaultUpstreamResolverDeps())
+	out := resolveUpstreamsInfo(ctx, req.Upstreams, defaultUpstreamResolverDeps(web.tlsManager))
 	aghhttp.WriteJSONResponseOK(ctx, l, w, r, upstreamInfoResp{Upstreams: out})
 }
 
@@ -322,7 +442,11 @@ func resolveUpstreamsInfo(
 
 			info := probeSingleUpstream(probeCtx, ups, deps)
 			if deps.cache != nil && info != nil {
-				deps.cache.set(ups, info, upstreamInfoCacheTTL)
+				ttl := upstreamInfoCacheTTL
+				if info.City == "" && info.CountryCode == "" && info.PoP == "" && info.ISP == "" {
+					ttl = upstreamInfoFailureCacheTTL
+				}
+				deps.cache.set(ups, info, ttl)
 			}
 
 			mu.Lock()
@@ -350,18 +474,21 @@ func probeSingleUpstream(
 	}
 
 	// 1. Provider-specific live PoP probes (best accuracy for Anycast resolvers).
+	stepCtx, stepCancel := context.WithTimeout(ctx, upstreamInfoStepTimeout)
 	switch provider {
 	case "NextDNS":
-		probeNextDNS(ctx, deps.httpClient, info)
+		probeNextDNS(stepCtx, deps.httpClient, info)
 	case "Cloudflare":
-		probeCloudflareTrace(ctx, deps.httpClient, info)
+		probeCloudflareTrace(stepCtx, deps.httpClient, info)
 	case "Google DNS":
-		probeGoogleDNS(ctx, deps.httpClient, info)
+		probeGoogleDNS(stepCtx, rawUpstream, deps, info)
 	}
+	stepCancel()
 
 	// 2. Try CHAOS `id.server` TXT query for servers where PoP isn't known yet.
 	if info.PoP == "" && deps.queryID != nil {
-		if serverID, err := deps.queryID(ctx, rawUpstream); err == nil && serverID != "" {
+		idCtx, idCancel := context.WithTimeout(ctx, upstreamInfoStepTimeout)
+		if serverID, err := deps.queryID(idCtx, rawUpstream); err == nil && serverID != "" {
 			info.ServerID = serverID
 			if pop, loc, ok := extractPoPFromServerID(serverID); ok {
 				info.PoP = pop
@@ -371,6 +498,7 @@ func probeSingleUpstream(
 				info.Method = cmp.Or(info.Method, "chaos-id")
 			}
 		}
+		idCancel()
 	}
 
 	// 3. Ensure ResolvedIP is populated for GeoIP enrichment or non-Anycast upstreams.
@@ -382,9 +510,11 @@ func probeSingleUpstream(
 		if parsed, err := netip.ParseAddr(host); err == nil {
 			resolvedAddr = parsed
 		} else if deps.resolveIP != nil {
-			if resolved, err := deps.resolveIP(ctx, host); err == nil {
+			ipCtx, ipCancel := context.WithTimeout(ctx, upstreamInfoStepTimeout)
+			if resolved, err := deps.resolveIP(ipCtx, host); err == nil {
 				resolvedAddr = resolved
 			}
+			ipCancel()
 		}
 		if resolvedAddr.IsValid() {
 			info.ResolvedIP = resolvedAddr.String()
@@ -396,7 +526,8 @@ func probeSingleUpstream(
 	if resolvedAddr.IsValid() && !netutil.IsSpecialPurpose(resolvedAddr) && deps.lookupGeo != nil {
 		needGeo := info.City == "" || info.ISP == "" || info.ASN == ""
 		if needGeo {
-			if geo, err := deps.lookupGeo(ctx, resolvedAddr); err == nil && geo != nil {
+			geoCtx, geoCancel := context.WithTimeout(ctx, upstreamInfoGeoTimeout)
+			if geo, err := deps.lookupGeo(geoCtx, resolvedAddr); err == nil && geo != nil {
 				if info.PoP == "" {
 					info.City = cmp.Or(info.City, geo.City)
 					info.Region = cmp.Or(info.Region, geo.Region)
@@ -407,6 +538,7 @@ func probeSingleUpstream(
 				info.ISP = cmp.Or(info.ISP, geo.ISP, geo.Orgname)
 				info.ASN = cmp.Or(info.ASN, geo.ASN)
 			}
+			geoCancel()
 		}
 	}
 
@@ -513,7 +645,7 @@ func normalizePoPCode(code string) string {
 	switch code {
 	case "SGP":
 		return "SIN"
-	case "TYO":
+	case "TYO", "TOK":
 		return "NRT"
 	default:
 		return code
@@ -561,7 +693,11 @@ func probeNextDNS(ctx context.Context, client *http.Client, info *upstreamInfoJS
 func probeCloudflareTrace(ctx context.Context, client *http.Client, info *upstreamInfoJSON) {
 	body, err := httpGetLimited(ctx, client, "https://cloudflare-dns.com/cdn-cgi/trace", "text/plain")
 	if err != nil {
-		return
+		// Fallback to direct IPv4 trace when DNS resolution inside Docker fails.
+		body, err = httpGetLimited(ctx, client, "https://1.1.1.1/cdn-cgi/trace", "text/plain")
+		if err != nil {
+			return
+		}
 	}
 
 	for line := range strings.SplitSeq(string(body), "\n") {
@@ -595,26 +731,109 @@ type googleDoHResp struct {
 	} `json:"Answer"`
 }
 
-func probeGoogleDNS(ctx context.Context, client *http.Client, info *upstreamInfoJSON) {
-	urlStr := "https://dns.google/resolve?name=o-o.myaddr.l.google.com&type=TXT"
-	body, err := httpGetLimited(ctx, client, urlStr, "application/dns-json")
-	if err != nil {
-		return
-	}
-
-	var resp googleDoHResp
-	if err := json.Unmarshal(body, &resp); err != nil {
-		return
-	}
-
-	for _, ans := range resp.Answer {
-		raw := strings.Trim(strings.TrimSpace(ans.Data), `"`)
-		if addr, err := netip.ParseAddr(raw); err == nil {
-			info.ResolvedIP = addr.String()
-			info.Method = "google-edns-ip"
-			return
+func probeGoogleDNS(ctx context.Context, rawUpstream string, deps *upstreamResolverDeps, info *upstreamInfoJSON) {
+	var egressIP netip.Addr
+	if deps.queryGoogle != nil {
+		if ip, err := deps.queryGoogle(ctx, rawUpstream); err == nil && ip.IsValid() {
+			egressIP = ip
 		}
 	}
+
+	if !egressIP.IsValid() && deps.httpClient != nil {
+		urlStr := "https://dns.google/resolve?name=o-o.myaddr.l.google.com&type=TXT"
+		if body, err := httpGetLimited(ctx, deps.httpClient, urlStr, "application/dns-json"); err == nil {
+			var resp googleDoHResp
+			if err := json.Unmarshal(body, &resp); err == nil {
+				for _, ans := range resp.Answer {
+					raw := strings.Trim(strings.TrimSpace(ans.Data), `"`)
+					if addr, err := netip.ParseAddr(raw); err == nil {
+						egressIP = addr
+						break
+					}
+				}
+			}
+		}
+	}
+
+	if !egressIP.IsValid() {
+		return
+	}
+
+	info.ResolvedIP = egressIP.String()
+	info.Method = "google-edns-ip"
+
+	if deps.resolvePTR != nil {
+		if ptrHost := deps.resolvePTR(ctx, egressIP); ptrHost != "" {
+			if pop, loc, ok := extractGoogle1e100PoP(ptrHost); ok {
+				info.ServerID = ptrHost
+				info.PoP = pop
+				info.City = loc.city
+				info.Country = loc.country
+				info.CountryCode = loc.countryCode
+				info.Method = "google-ptr"
+			}
+		}
+	}
+}
+
+func extractGoogle1e100PoP(host string) (pop string, loc iataLocation, ok bool) {
+	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if !strings.HasSuffix(h, ".1e100.net") {
+		return "", iataLocation{}, false
+	}
+	label, _, _ := strings.Cut(h, ".")
+	if len(label) < 4 {
+		return "", iataLocation{}, false
+	}
+	code := strings.ToUpper(label[:3])
+	if l, found := iataLocations[code]; found {
+		return normalizePoPCode(code), l, true
+	}
+	return "", iataLocation{}, false
+}
+
+func resolveIPPTR(ctx context.Context, ip netip.Addr) string {
+	names, err := net.DefaultResolver.LookupAddr(ctx, ip.String())
+	if err != nil || len(names) == 0 {
+		return ""
+	}
+	return strings.TrimSuffix(strings.TrimSpace(names[0]), ".")
+}
+
+func queryGoogleEgressIPViaUpstream(ctx context.Context, rawUpstream string, rootCAs *x509.CertPool) (netip.Addr, error) {
+	u, err := newProbeUpstream(rawUpstream, rootCAs)
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	defer func() { _ = u.Close() }()
+
+	req := &dns.Msg{
+		MsgHdr: dns.MsgHdr{
+			Id:               dns.Id(),
+			RecursionDesired: true,
+		},
+		Question: []dns.Question{{
+			Name:   "o-o.myaddr.l.google.com.",
+			Qtype:  dns.TypeTXT,
+			Qclass: dns.ClassINET,
+		}},
+	}
+
+	reply, err := u.Exchange(ctx, req)
+	if err != nil || reply == nil {
+		return netip.Addr{}, err
+	}
+
+	for _, rr := range reply.Answer {
+		if txt, ok := rr.(*dns.TXT); ok && len(txt.Txt) > 0 {
+			raw := strings.Trim(strings.TrimSpace(strings.Join(txt.Txt, "")), `"`)
+			if addr, parseErr := netip.ParseAddr(raw); parseErr == nil {
+				return addr, nil
+			}
+		}
+	}
+
+	return netip.Addr{}, nil
 }
 
 func httpGetLimited(ctx context.Context, client *http.Client, urlStr, accept string) ([]byte, error) {
@@ -642,13 +861,19 @@ func httpGetLimited(ctx context.Context, client *http.Client, urlStr, accept str
 	return io.ReadAll(io.LimitReader(resp.Body, upstreamInfoMaxBodyBytes))
 }
 
-func queryUpstreamServerID(ctx context.Context, rawUpstream string) (string, error) {
+func newProbeUpstream(rawUpstream string, rootCAs *x509.CertPool) (upstream.Upstream, error) {
 	opts := &upstream.Options{
-		Logger:  slogutil.NewDiscardLogger(),
-		Timeout: upstreamInfoProbeTimeout,
+		Logger:    slogutil.NewDiscardLogger(),
+		Timeout:   upstreamInfoStepTimeout,
+		Bootstrap: dnsServerBootstrap{},
+		RootCAs:   rootCAs,
 	}
 
-	u, err := upstream.AddressToUpstream(rawUpstream, opts)
+	return upstream.AddressToUpstream(rawUpstream, opts)
+}
+
+func queryUpstreamServerID(ctx context.Context, rawUpstream string, rootCAs *x509.CertPool) (string, error) {
+	u, err := newProbeUpstream(rawUpstream, rootCAs)
 	if err != nil {
 		return "", err
 	}
@@ -685,6 +910,15 @@ func queryUpstreamServerID(ctx context.Context, rawUpstream string) (string, err
 }
 
 func resolveUpstreamHostIP(ctx context.Context, host string) (netip.Addr, error) {
+	if srv := globalContext.dnsServer; srv != nil {
+		if ips, err := srv.Resolve(ctx, "ip4", host); err == nil && len(ips) > 0 {
+			return ips[0], nil
+		}
+		if ips, err := srv.Resolve(ctx, "ip", host); err == nil && len(ips) > 0 {
+			return ips[0], nil
+		}
+	}
+
 	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip4", host)
 	if err == nil && len(ips) > 0 {
 		return ips[0], nil

@@ -293,6 +293,51 @@ func TestDefault_Process_geoIP(t *testing.T) {
 		}, got)
 	})
 
+	t.Run("ipsb_third_fallback", func(t *testing.T) {
+		client := &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				switch req.URL.Host {
+				case "ipwho.is", "ip-api.com":
+					return httpJSONResp(http.StatusTooManyRequests, `{}`), nil
+				case "api.ip.sb":
+					return httpJSONResp(http.StatusOK, `{
+						"country": "Singapore",
+						"country_code": "sg",
+						"region": "Central Singapore",
+						"city": "Singapore",
+						"isp": "Cloudflare, Inc.",
+						"organization": "Cloudflare, Inc.",
+						"asn": 13335
+					}`), nil
+				default:
+					t.Fatalf("unexpected host %s", req.URL.Host)
+					return nil, nil
+				}
+			}),
+		}
+
+		w := whois.New(&whois.Config{
+			Logger:      slogutil.NewDiscardLogger(),
+			EnableGeoIP: true,
+			GeoIPClient: client,
+			CacheSize:   10,
+			CacheTTL:    time.Hour,
+			MaxInfoLen:  100,
+		})
+
+		got, changed := w.Process(context.Background(), ip)
+		require.True(t, changed)
+		assert.Equal(t, &whois.Info{
+			City:        "Singapore",
+			Country:     "Singapore",
+			CountryCode: "SG",
+			Region:      "Central Singapore",
+			Orgname:     "Cloudflare, Inc.",
+			ISP:         "Cloudflare, Inc.",
+			ASN:         "AS13335",
+		}, got)
+	})
+
 	t.Run("clone", func(t *testing.T) {
 		orig := &whois.Info{
 			City:        "Hanoi",

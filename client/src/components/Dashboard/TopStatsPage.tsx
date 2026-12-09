@@ -10,10 +10,15 @@ import EmptyCardState from '../ui/EmptyCardState';
 import LogsSearchLink from '../ui/LogsSearchLink';
 import Tooltip from '../ui/Tooltip';
 import CustomDropdownSelect from '../ui/CustomDropdownSelect';
-import { ClientBlockActionButton } from './Clients';
+import { ClientBlockActionButton, getClientsPercentColor } from './Clients';
 import { DeviceTypeIcon, TrackerBadge, getClientSubtitleText } from './MobileStatsList';
 import { UpstreamGeoInfo, UpstreamInfoBadge } from './UpstreamInfoBadge';
 import { getTotalUpstreamRequests } from './UpstreamResponses';
+import {
+    getClientDisplayName,
+    getDeviceMetaBadge,
+    getFormattedWhois,
+} from '../../helpers/renderFormattedClientCell';
 
 import { getStats, getStatsConfig } from '../../actions/stats';
 import { getAccessList } from '../../actions/access';
@@ -46,6 +51,8 @@ interface NormalizedStatItem {
     key: string;
     title: string;
     subtitle?: string;
+    clientInfo?: any;
+    clientDisplayName?: string;
     deviceType?: string;
     countryCode?: string;
     upstreamInfo?: UpstreamGeoInfo;
@@ -180,6 +187,8 @@ const TopStatsPage = () => {
                 key: ip,
                 title: ip,
                 subtitle: getClientSubtitleText(info),
+                clientInfo: info,
+                clientDisplayName: getClientDisplayName(info),
                 deviceType: info?.device_type,
                 countryCode: info?.whois_info?.country_code,
                 rawValue: Number(count || 0),
@@ -265,7 +274,9 @@ const TopStatsPage = () => {
             ? rawItems.filter(
                   (item) =>
                       item.title.toLowerCase().includes(query)
-                      || (item.subtitle && item.subtitle.toLowerCase().includes(query)),
+                      || (item.subtitle && item.subtitle.toLowerCase().includes(query))
+                      || (item.clientInfo?.mac && String(item.clientInfo.mac).toLowerCase().includes(query))
+                      || (item.clientInfo?.source && String(item.clientInfo.source).toLowerCase().includes(query)),
               )
             : [...rawItems];
 
@@ -434,6 +445,23 @@ const TopStatsPage = () => {
                             </span>
                         );
 
+                        const clientDeviceMeta =
+                            category === 'clients' ? getDeviceMetaBadge(item.title, item.clientInfo) : null;
+                        const clientWhoisAvailable = Boolean(
+                            category === 'clients'
+                            && item.clientInfo?.whois_info
+                            && Object.keys(item.clientInfo.whois_info).length > 0,
+                        );
+                        const clientWhoisNode = clientWhoisAvailable
+                            ? getFormattedWhois(item.clientInfo.whois_info)
+                            : null;
+                        let barColor = config.accentColor;
+                        if (item.disallowed) {
+                            barColor = '#f97316';
+                        } else if (category === 'clients') {
+                            barColor = getClientsPercentColor(item.percent);
+                        }
+
                         return (
                             <div
                                 key={item.key}
@@ -448,11 +476,20 @@ const TopStatsPage = () => {
                                             <Link
                                                 to={`/logs?search="${encodeURIComponent(item.title)}"`}
                                                 className="top-stats-item-card__title top-stats-item-card__title--link">
-                                                {item.title}
+                                                {item.countryCode && !clientWhoisNode && (
+                                                    <span className="geo-cc-pill mr-1">{item.countryCode}</span>
+                                                )}
+                                                {item.clientDisplayName ? (
+                                                    <>
+                                                        {item.clientDisplayName}{' '}
+                                                        <small className="mobile-client-card__ip">
+                                                            ({item.title})
+                                                        </small>
+                                                    </>
+                                                ) : (
+                                                    item.title
+                                                )}
                                             </Link>
-                                            {item.countryCode && (
-                                                <span className="geo-cc-pill">{item.countryCode}</span>
-                                            )}
                                             {!item.disallowed && item.disallowedRule && (
                                                 <span className="client-status-badge client-status-badge--allowed ml-auto">
                                                     {t('client_status_allowed', 'Allowed')}
@@ -469,8 +506,15 @@ const TopStatsPage = () => {
                                     )}
                                 </div>
 
-                                {category === 'clients' && item.subtitle && (
-                                    <div className="top-stats-item-card__subtitle">{item.subtitle}</div>
+                                {category === 'clients' && (clientDeviceMeta || clientWhoisNode) && (
+                                    <div className="top-stats-item-card__subtitle">
+                                        {clientDeviceMeta}
+                                        {clientWhoisNode && (
+                                            <div className="logs__text logs__text--wrap logs__text--whois">
+                                                {clientWhoisNode}
+                                            </div>
+                                        )}
+                                    </div>
                                 )}
 
                                 {(category === 'upstreams' || category === 'upstream-avg-time') && item.upstreamInfo && (
@@ -489,7 +533,7 @@ const TopStatsPage = () => {
                                         className="top-stats-item-card__bar-fill"
                                         style={{
                                             width: `${Math.min(Math.max(item.percent, 0), 100)}%`,
-                                            backgroundColor: item.disallowed ? '#f97316' : config.accentColor,
+                                            backgroundColor: barColor,
                                         }}
                                     />
                                 </div>

@@ -337,7 +337,18 @@ func (w *Default) requestInfo(
 	var info Info
 
 	defer func() {
-		item := toCacheItem(info, w.cacheTTL)
+		ttl := w.cacheTTL
+		// Don't lock out transient lookup failures (rate limit, Docker startup
+		// network init, timeout) for a full hour.
+		if (info == Info{}) {
+			if cached != nil && (*cached != Info{}) {
+				info = *cached
+			} else if shortTTL := 2 * time.Minute; shortTTL < ttl {
+				ttl = shortTTL
+			}
+		}
+
+		item := toCacheItem(info, ttl)
 		err := w.cache.Set(ip, item)
 		if err != nil {
 			w.logger.DebugContext(ctx, "adding item to cache", "key", ip, slogutil.KeyError, err)
@@ -449,7 +460,7 @@ func isCountryCode(s string) bool {
 const geoIPMaxResponseSize = 16 * 1024
 
 func newGeoIPHTTPClient(timeout time.Duration, dialCtx aghnet.DialContextFunc) *http.Client {
-	reqTimeout := 3 * time.Second
+	reqTimeout := 5 * time.Second
 	if timeout > 0 && timeout < reqTimeout {
 		reqTimeout = timeout
 	}
@@ -492,6 +503,18 @@ type ipAPIResp struct {
 	AS          string `json:"as"`
 }
 
+type ipSBResp struct {
+	Country     string `json:"country"`
+	CountryCode string `json:"country_code"`
+	Region      string `json:"region"`
+	City        string `json:"city"`
+	ISP         string `json:"isp"`
+	Org         string `json:"organization"`
+	ASN         int    `json:"asn"`
+}
+
+const geoIPPerProviderTimeout = 2500 * time.Millisecond
+
 // LookupGeoIP queries public GeoIP providers for non-special-purpose ip using
 // client (falling back to a short-timeout client when client is nil).
 func LookupGeoIP(ctx context.Context, client *http.Client, ip netip.Addr) (*Info, error) {
@@ -500,20 +523,27 @@ func LookupGeoIP(ctx context.Context, client *http.Client, ip netip.Addr) (*Info
 	}
 
 	if client == nil {
-		client = newGeoIPHTTPClient(3*time.Second, nil)
+		client = newGeoIPHTTPClient(5*time.Second, nil)
+	}
+
+	ipStr := ip.String()
+	providers := []func(context.Context, *http.Client, string) (*Info, error){
+		fetchIPWhoIs,
+		fetchIPAPI,
+		fetchIPSB,
 	}
 
 	var errs []error
-	if info, err := fetchIPWhoIs(ctx, client, ip.String()); err == nil && info != nil {
-		return info, nil
-	} else if err != nil {
-		errs = append(errs, err)
-	}
-
-	if info, err := fetchIPAPI(ctx, client, ip.String()); err == nil && info != nil {
-		return info, nil
-	} else if err != nil {
-		errs = append(errs, err)
+	for _, lookup := range providers {
+		pCtx, cancel := context.WithTimeout(ctx, geoIPPerProviderTimeout)
+		info, err := lookup(pCtx, client, ipStr)
+		cancel()
+		if err == nil && info != nil {
+			return info, nil
+		}
+		if err != nil {
+			errs = append(errs, err)
+		}
 	}
 
 	return nil, errors.Join(errs...)
@@ -591,6 +621,33 @@ func fetchIPAPI(ctx context.Context, client *http.Client, ipStr string) (*Info, 
 		Country:     strings.TrimSpace(resp.Country),
 		CountryCode: strings.ToUpper(strings.TrimSpace(resp.CountryCode)),
 		Region:      strings.TrimSpace(resp.RegionName),
+		Orgname:     strings.TrimSpace(cmp.Or(resp.Org, resp.ISP)),
+		ISP:         strings.TrimSpace(resp.ISP),
+		ASN:         asn,
+	}, nil
+}
+
+func fetchIPSB(ctx context.Context, client *http.Client, ipStr string) (*Info, error) {
+	resp, err := fetchJSON[ipSBResp](ctx, client, "https://api.ip.sb/geoip/"+ipStr)
+	if err != nil {
+		return nil, err
+	}
+
+	cc := strings.ToUpper(strings.TrimSpace(resp.CountryCode))
+	if cc == "" && resp.Country == "" && resp.City == "" {
+		return nil, fmt.Errorf("api.ip.sb empty response")
+	}
+
+	var asn string
+	if resp.ASN > 0 {
+		asn = "AS" + strconv.Itoa(resp.ASN)
+	}
+
+	return &Info{
+		City:        strings.TrimSpace(resp.City),
+		Country:     strings.TrimSpace(resp.Country),
+		CountryCode: cc,
+		Region:      strings.TrimSpace(resp.Region),
 		Orgname:     strings.TrimSpace(cmp.Or(resp.Org, resp.ISP)),
 		ISP:         strings.TrimSpace(resp.ISP),
 		ASN:         asn,

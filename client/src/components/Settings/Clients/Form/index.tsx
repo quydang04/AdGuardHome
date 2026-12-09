@@ -65,6 +65,7 @@ export const Form = ({
             ...initialValues,
         },
         mode: 'onBlur',
+        shouldUnregister: false,
     });
 
     const {

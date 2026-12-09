@@ -86,7 +86,7 @@ export const Form = ({ className, setIsLoading }: Props) => {
 
     return (
         <form
-            className="d-flex flex-wrap form-control--container"
+            className="form-control--container"
             onSubmit={(e) => {
                 e.preventDefault();
             }}>
@@ -99,14 +99,15 @@ export const Form = ({ className, setIsLoading }: Props) => {
                     onClear={onInputClear}
                     placeholder={t('domain_or_client')}
                     tooltip={t('query_log_strict_search')}
-                    className={classNames('form-control form-control--search form-control--transparent', className)}
+                    className={classNames('form-control form-control--search', className)}
                 />
             </div>
 
             <div className="field__select">
                 <select
                     {...register('response_status')}
-                    className="form-control custom-select custom-select--logs custom-select__arrow--left form-control--transparent d-sm-block">
+                    aria-label={t('response_table_header')}
+                    className="form-control custom-select custom-select--logs">
                     {Object.values(RESPONSE_FILTER).map(({ QUERY, LABEL, disabled }: any) => (
                         <option key={LABEL} value={QUERY} disabled={disabled}>
                             {t(LABEL)}

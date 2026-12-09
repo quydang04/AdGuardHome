@@ -313,7 +313,7 @@ func (clients *clientsContainer) forConfig() (objs []*clientObject) {
 }
 
 // arpClientsUpdatePeriod defines how often ARP clients are updated.
-const arpClientsUpdatePeriod = 10 * time.Minute
+const arpClientsUpdatePeriod = 2 * time.Minute
 
 // findMultiple is a wrapper around [clientsContainer.find] to make it a valid
 // client finder for the query log.  c is never nil; if no information about the
@@ -354,8 +354,16 @@ func (clients *clientsContainer) clientOrArtificial(
 
 	cli, ok := clients.storage.FindLoose(ip, id)
 	if ok {
+		var wi *whois.Info
+		if ip.IsValid() {
+			if rc := clients.storage.ClientRuntime(ip); rc != nil {
+				wi = rc.WHOIS()
+			}
+		}
+
 		return &querylog.Client{
 			Name:           cli.Name,
+			WHOIS:          wi,
 			IgnoreQueryLog: cli.IgnoreQueryLog,
 		}, false
 	}

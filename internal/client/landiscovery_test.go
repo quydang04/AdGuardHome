@@ -22,6 +22,7 @@ func TestMDNSReverseCodec(t *testing.T) {
 	require.Len(t, req.Question, 1)
 	assert.Equal(t, "42.1.168.192.in-addr.arpa.", req.Question[0].Name)
 	assert.Equal(t, dns.TypePTR, req.Question[0].Qtype)
+	assert.Equal(t, uint16(dns.ClassINET|0x8000), req.Question[0].Qclass)
 
 	resp := &dns.Msg{
 		MsgHdr: dns.MsgHdr{

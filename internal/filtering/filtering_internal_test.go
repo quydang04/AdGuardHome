@@ -678,6 +678,76 @@ func TestClientSettings(t *testing.T) {
 	}
 }
 
+func TestBlockedServices_HardBlock(t *testing.T) {
+	ctx := testutil.ContextWithTimeout(t, testTimeout)
+	InitModule(ctx, testLogger)
+
+	d, setts := newForTest(t, &Config{
+		Logger:          testLogger,
+		RewritesEnabled: true,
+		Rewrites: []*LegacyRewrite{{
+			Domain: "youtube.com",
+			Answer: "1.2.3.4",
+			Type:   dns.TypeA,
+		}},
+	}, []Filter{{
+		ID:   0,
+		Data: []byte("@@||youtube.com^\n@@||dns.google^\n"),
+	}})
+	t.Cleanup(d.Close)
+
+	// Empty blocked services list must not trigger anti-bypass.
+	d.ApplyBlockedServicesList(setts, nil)
+	res, err := d.CheckHost("dns.google", dns.TypeA, setts)
+	require.NoError(t, err)
+	assert.False(t, res.IsFiltered)
+
+	// Enabling a blocked service must override allowlists, rewrites, CNAME/HTTPS
+	// target checks, and automatically block DoH/canary/VPN bypass domains.
+	d.ApplyBlockedServicesList(setts, []string{"youtube"})
+
+	for _, host := range []string{"youtube.com", "www.youtube.com"} {
+		res, err = d.CheckHost(host, dns.TypeA, setts)
+		require.NoError(t, err)
+		assert.True(t, res.IsFiltered, host)
+		assert.Equal(t, FilteredBlockedService, res.Reason)
+		assert.Equal(t, "youtube", res.ServiceName)
+
+		res, err = d.CheckHostRules(host, dns.TypeCNAME, setts)
+		require.NoError(t, err)
+		assert.True(t, res.IsFiltered, host)
+		assert.Equal(t, FilteredBlockedService, res.Reason)
+	}
+
+	bypassHosts := []string{
+		"dns.google",
+		"cloudflare-dns.com",
+		"use-application-dns.net",
+		"mask.icloud.com",
+		"mask-h2.icloud.com",
+		"_dns.resolver.arpa",
+		"engage.cloudflareclient.com",
+		"nordvpn.com",
+	}
+	for _, host := range bypassHosts {
+		res, err = d.CheckHost(host, dns.TypeHTTPS, setts)
+		require.NoError(t, err)
+		assert.True(t, res.IsFiltered, host)
+		assert.Equal(t, FilteredBlockedService, res.Reason)
+		assert.Equal(t, AntiBypassServiceID, res.ServiceName)
+	}
+
+	// Turning protection off disables hard-blocking immediately.
+	setts.ProtectionEnabled = false
+	res, err = d.CheckHost("youtube.com", dns.TypeA, setts)
+	require.NoError(t, err)
+	assert.False(t, res.IsFiltered)
+
+	res, err = d.CheckHost("dns.google", dns.TypeA, setts)
+	require.NoError(t, err)
+	assert.False(t, res.IsFiltered)
+}
+
 func BenchmarkSafeBrowsing(b *testing.B) {
 	d, setts := newForTest(b, &Config{
 		Logger:              testLogger,

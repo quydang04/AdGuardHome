@@ -27,16 +27,23 @@ func discoverLANHost(ctx context.Context, ip netip.Addr) string {
 	defer cancel()
 
 	var (
-		wg      sync.WaitGroup
-		mdnsRes string
-		nbRes   string
-		osRes   string
+		wg       sync.WaitGroup
+		mdnsRes  string
+		llmnrRes string
+		nbRes    string
+		osRes    string
 	)
 
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
 		mdnsRes = queryMDNSReverse(probeCtx, ip)
+	}()
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		llmnrRes = queryLLMNRReverse(probeCtx, ip)
 	}()
 
 	if ip.Is4() {
@@ -55,7 +62,7 @@ func discoverLANHost(ctx context.Context, ip netip.Addr) string {
 
 	wg.Wait()
 
-	return cleanHostname(cmp.Or(mdnsRes, nbRes, osRes), ip)
+	return cleanHostname(cmp.Or(mdnsRes, nbRes, llmnrRes, osRes), ip)
 }
 
 func cleanHostname(host string, ip netip.Addr) string {
@@ -80,9 +87,11 @@ func buildMDNSReverseQuery(ip netip.Addr) ([]byte, error) {
 			Id: 0,
 		},
 		Question: []dns.Question{{
-			Name:   rev,
-			Qtype:  dns.TypePTR,
-			Qclass: dns.ClassINET,
+			Name:  rev,
+			Qtype: dns.TypePTR,
+			// Request unicast response (QU bit) so replies reach ephemeral sockets
+			// per RFC 6762 §5.4.
+			Qclass: dns.ClassINET | 0x8000,
 		}},
 	}
 
@@ -136,7 +145,11 @@ func queryMDNSReverse(ctx context.Context, ip netip.Addr) string {
 	}
 
 	if _, err = pc.WriteTo(payload, raddr); err != nil {
-		return ""
+		// Fall through to try unicast mDNS directly to the client IP.
+	}
+
+	if uaddr, uErr := net.ResolveUDPAddr(network, net.JoinHostPort(ip.String(), "5353")); uErr == nil {
+		_, _ = pc.WriteTo(payload, uaddr)
 	}
 
 	buf := make([]byte, 1500)
@@ -297,6 +310,68 @@ func queryNetBIOSName(ctx context.Context, ip netip.Addr) string {
 	}
 
 	return parseNetBIOSStatusResponse(buf[:n])
+}
+
+func queryLLMNRReverse(ctx context.Context, ip netip.Addr) string {
+	rev, err := dns.ReverseAddr(ip.String())
+	if err != nil {
+		return ""
+	}
+
+	m := &dns.Msg{
+		MsgHdr: dns.MsgHdr{
+			Id: dns.Id(),
+		},
+		Question: []dns.Question{{
+			Name:   rev,
+			Qtype:  dns.TypePTR,
+			Qclass: dns.ClassINET,
+		}},
+	}
+	payload, err := m.Pack()
+	if err != nil {
+		return ""
+	}
+
+	dstAddr := "224.0.0.252:5355"
+	network := "udp4"
+	if ip.Is6() {
+		dstAddr = "[ff02::1:3]:5355"
+		network = "udp6"
+	}
+
+	raddr, err := net.ResolveUDPAddr(network, dstAddr)
+	if err != nil {
+		return ""
+	}
+
+	var lc net.ListenConfig
+	pc, err := lc.ListenPacket(ctx, network, ":0")
+	if err != nil {
+		return ""
+	}
+	defer pc.Close()
+
+	if dl, ok := ctx.Deadline(); ok {
+		_ = pc.SetDeadline(dl)
+	}
+
+	_, _ = pc.WriteTo(payload, raddr)
+	if uaddr, uErr := net.ResolveUDPAddr(network, net.JoinHostPort(ip.String(), "5355")); uErr == nil {
+		_, _ = pc.WriteTo(payload, uaddr)
+	}
+
+	buf := make([]byte, 1500)
+	for {
+		n, _, err := pc.ReadFrom(buf)
+		if err != nil {
+			return ""
+		}
+
+		if host := parseMDNSReverseResponse(buf[:n]); host != "" {
+			return host
+		}
+	}
 }
 
 func queryOSReverse(ctx context.Context, ip netip.Addr) string {

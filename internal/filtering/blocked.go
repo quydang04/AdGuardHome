@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/AdguardTeam/AdGuardHome/internal/aghhttp"
@@ -17,6 +18,138 @@ import (
 	"github.com/AdguardTeam/golibs/validate"
 	"github.com/AdguardTeam/urlfilter/rules"
 )
+
+// AntiBypassServiceID is the synthetic service ID used when blocked-service
+// anti-bypass hardening (DoH/DoT, canary, and VPN bypass rules) matches.
+const AntiBypassServiceID = "anti_bypass"
+
+// antiBypassRules contains compiled rules that block public DoH/DoT resolvers,
+// browser/OS bypass canaries, and common VPN tunnel endpoints whenever at least
+// one blocked service is active.
+var antiBypassRules []*rules.NetworkRule
+
+// bypassCanarySuffixes are canary hostnames that require NXDOMAIN to force
+// browsers and operating systems to disable encrypted DNS / Private Relay.
+var bypassCanarySuffixes = []string{
+	"use-application-dns.net",
+	"mask.icloud.com",
+	"mask-h2.icloud.com",
+	"mask-api.icloud.com",
+	"_dns.resolver.arpa",
+}
+
+// antiBypassRuleTexts blocks known public DoH/DoT endpoints, browser/OS DoH &
+// Private Relay canaries, and popular VPN bypass infrastructure.  AdGuard Home's
+// own upstream queries do not go through client CheckHost, so upstream DoH/DoT
+// configured on the server continues working normally.
+var antiBypassRuleTexts = []string{
+	// Browser / OS DoH, DDR, and Private Relay canaries
+	"||use-application-dns.net^",
+	"||mask.icloud.com^",
+	"||mask-h2.icloud.com^",
+	"||mask-api.icloud.com^",
+	"||_dns.resolver.arpa^",
+
+	// Public DoH / DoT / DoQ resolvers
+	"||dns.google^",
+	"||dns.google.com^",
+	"||8888.google^",
+	"||cloudflare-dns.com^",
+	"||mozilla.cloudflare-dns.com^",
+	"||chrome.cloudflare-dns.com^",
+	"||family.cloudflare-dns.com^",
+	"||security.cloudflare-dns.com^",
+	"||odoh.cloudflare-dns.com^",
+	"||one.one.one.one^",
+	"||1dot1dot1dot1.cloudflare-dns.com^",
+	"||dns.quad9.net^",
+	"||dns9.quad9.net^",
+	"||dns10.quad9.net^",
+	"||dns11.quad9.net^",
+	"||doh.opendns.com^",
+	"||dns.opendns.com^",
+	"||familyshield.opendns.com^",
+	"||dns.nextdns.io^",
+	"||steering.nextdns.io^",
+	"||dns.adguard-dns.com^",
+	"||dns.adguard.com^",
+	"||family.adguard-dns.com^",
+	"||unfiltered.adguard-dns.com^",
+	"||dns.controld.com^",
+	"||freedns.controld.com^",
+	"||doh.cleanbrowsing.org^",
+	"||dns.sb^",
+	"||doh.sb^",
+	"||doh.dns.sb^",
+	"||dns.mullvad.net^",
+	"||doh.mullvad.net^",
+	"||dns.alidns.com^",
+	"||dns.pub^",
+	"||doh.pub^",
+	"||dot.pub^",
+	"||dns.twnic.tw^",
+	"||common.dot.dns.yandex.net^",
+	"||dns.switch.ch^",
+	"||private.canadianshield.cira.ca^",
+	"||dns.libredns.gr^",
+	"||doh.libredns.gr^",
+	"||sky.rethinkdns.com^",
+	"||dns.rethinkdns.com^",
+	"||dns.surfsharkdns.com^",
+	"||dns.nordvpn.com^",
+	"||doh.ffmuc.net^",
+	"||dns.comss.one^",
+	"||dns.bebasid.com^",
+	"||doh.applied-privacy.net^",
+	"||dns.digitale-gesellschaft.ch^",
+
+	// Built-in browser VPNs & common VPN bypass apps
+	"||api.sec-tunnel.com^",
+	"||sitecheck2.opera.com^",
+	"||vpn.opera.com^",
+	"||guardianapp.com^",
+	"||adguard-vpn.com^",
+	"||adguardvpn-api.com^",
+	"||cloudflareclient.com^",
+	"||warp.plus^",
+	"||1111-releases.s3.amazonaws.com^",
+	"||nordvpn.com^",
+	"||nordcdn.com^",
+	"||nordaccount.com^",
+	"||expressvpn.com^",
+	"||expressapisv2.net^",
+	"||xvpn.io^",
+	"||surfshark.com^",
+	"||surfsharkstatus.com^",
+	"||protonvpn.com^",
+	"||protonvpn.net^",
+	"||windscribe.com^",
+	"||tunnelbear.com^",
+	"||hotspotshield.com^",
+	"||anchorfree.com^",
+	"||hsselite.com^",
+	"||psiphon.ca^",
+	"||psiphon3.com^",
+	"||getlantern.org^",
+	"||mullvad.net^",
+	"||hide.me^",
+	"||cyberghostvpn.com^",
+	"||privateinternetaccess.com^",
+	"||torproject.org^",
+}
+
+// IsBypassCanaryHost returns true if host is a well-known canary domain used by
+// browsers or operating systems to auto-enable DoH, DDR, or Private Relay.
+func IsBypassCanaryHost(host string) (ok bool) {
+	h := strings.ToLower(strings.TrimSuffix(host, "."))
+	for _, sfx := range bypassCanarySuffixes {
+		if h == sfx || strings.HasSuffix(h, "."+sfx) {
+			return true
+		}
+	}
+
+	return false
+}
 
 // serviceRules maps a service ID to its filtering rules.
 var serviceRules map[string][]*rules.NetworkRule
@@ -55,6 +188,23 @@ func initBlockedServices(ctx context.Context, l *slog.Logger) {
 	}
 
 	slices.Sort(serviceIDs)
+
+	antiBypassRules = make([]*rules.NetworkRule, 0, len(antiBypassRuleTexts))
+	for _, text := range antiBypassRuleTexts {
+		rule, err := rules.NewNetworkRule(text, rulelist.IDBlockedService)
+		if err != nil {
+			l.ErrorContext(
+				ctx,
+				"parsing anti-bypass rule",
+				"rule", text,
+				slogutil.KeyError, err,
+			)
+
+			continue
+		}
+
+		antiBypassRules = append(antiBypassRules, rule)
+	}
 
 	l.DebugContext(ctx, "initialized services", "svc_len", svcLen)
 }
@@ -152,6 +302,16 @@ func (d *DNSFilter) ApplyBlockedServicesList(setts *Settings, list []string) {
 		setts.ServicesRules = append(setts.ServicesRules, ServiceEntry{
 			Name:  name,
 			Rules: rules,
+		})
+	}
+
+	// Automatically enforce anti-bypass (public DoH/DoT, browser/OS canaries,
+	// and VPN tunnel endpoints) whenever at least one blocked service is
+	// active so users cannot circumvent parental service blocks until disabled.
+	if len(setts.ServicesRules) > 0 && len(antiBypassRules) > 0 {
+		setts.ServicesRules = append(setts.ServicesRules, ServiceEntry{
+			Name:  AntiBypassServiceID,
+			Rules: antiBypassRules,
 		})
 	}
 }

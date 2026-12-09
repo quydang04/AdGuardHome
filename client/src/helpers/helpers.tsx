@@ -1112,7 +1112,13 @@ export const getService = (services: any, id: any) => services.find((s: any) => 
  * @param {string} id
  * @returns {string}
  */
-export const getServiceName = (services: any, id: any) => getService(services, id)?.name;
+export const getServiceName = (services: any, id: any) => {
+    if (id === 'anti_bypass') {
+        return i18n.t('services_anti_bypass_label', { defaultValue: 'Anti-Bypass (DoH / VPN)' });
+    }
+
+    return getService(services, id)?.name;
+};
 
 /**
  * @param {array} services

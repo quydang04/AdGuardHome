@@ -6,6 +6,7 @@ import { shallowEqual, useDispatch, useSelector } from 'react-redux';
 import {
     captitalizeWords,
     checkFiltered,
+    getFilterNames,
     getRulesToFilterList,
     formatDateTime,
     formatElapsedMs,
@@ -17,6 +18,7 @@ import {
 import {
     BLOCK_ACTIONS,
     DEFAULT_SHORT_DATE_FORMAT_OPTIONS,
+    DEFAULT_TIME_FORMAT,
     FILTERED_STATUS,
     FILTERED_STATUS_TO_META_MAP,
     LONG_TIME_FORMAT,
@@ -42,6 +44,14 @@ import { confirmDialog } from '../../ui/ConfirmModal';
 import '../Logs.css';
 import { RootState } from '../../../initialState';
 
+const SHORT_PROTOCOL_MAP: Record<string, string> = {
+    plain: 'DNS',
+    doh: 'DoH',
+    dot: 'DoT',
+    doq: 'DoQ',
+    dnscrypt: 'DNSCrypt',
+};
+
 interface RowProps {
     style?: object;
     rowProps: {
@@ -49,6 +59,7 @@ interface RowProps {
         answer_dnssec: boolean;
         client: string;
         domain: string;
+        unicodeName?: string;
         elapsedMs: string;
         response: unknown[];
         time: string;
@@ -66,6 +77,7 @@ interface RowProps {
             name: string;
             whois: {
                 country?: string;
+                country_code?: string;
                 city?: string;
                 orgname?: string;
             };
@@ -291,9 +303,35 @@ const Row = memo(
 
         const isDetailed = useSelector((state: RootState) => state.queryLogs.isDetailed);
 
+        const statusMeta = FILTERED_STATUS_TO_META_MAP?.[reason];
+        const statusColor = statusMeta?.COLOR ?? QUERY_STATUS_COLORS.WHITE;
+        const isBlocked =
+            reason === FILTERED_STATUS.FILTERED_BLACK_LIST || reason === FILTERED_STATUS.FILTERED_BLOCKED_SERVICE;
+        const isBlockedByResponse = Boolean(rowProps.originalResponse?.length) && isBlocked;
+        const statusLabel = t(
+            isBlockedByResponse ? 'blocked_by_cname_or_ip' : statusMeta?.LABEL || reason,
+        );
+        const displayDomain = rowProps.unicodeName || rowProps.domain;
+        const formattedTime = rowProps.time ? formatTime(rowProps.time, DEFAULT_TIME_FORMAT) : '–';
+        const formattedElapsed = formatElapsedMs(rowProps.elapsedMs, t);
+        const protocolLabel =
+            SHORT_PROTOCOL_MAP[rowProps.client_proto] || t(SCHEME_TO_PROTOCOL_MAP[rowProps.client_proto]) || '';
+        const clientDisplay = rowProps.client_info?.name || rowProps.client_id || rowProps.client;
+        const countryCode = rowProps.client_info?.whois?.country_code;
+
+        let ruleOrElapsed = formattedElapsed;
+        if (reason === FILTERED_STATUS.FILTERED_BLOCKED_SERVICE && rowProps.service_name && services.allServices) {
+            ruleOrElapsed = getServiceName(services.allServices, rowProps.service_name);
+        } else if (
+            (reason === FILTERED_STATUS.FILTERED_BLACK_LIST || reason === FILTERED_STATUS.NOT_FILTERED_WHITE_LIST) &&
+            rowProps.rules?.length > 0
+        ) {
+            ruleOrElapsed = getFilterNames(rowProps.rules, filters, whitelistFilters).join(', ');
+        }
+
         const className = classNames(
-            'd-flex px-5 logs__row',
-            `logs__row--${FILTERED_STATUS_TO_META_MAP?.[reason]?.COLOR ?? QUERY_STATUS_COLORS.WHITE}`,
+            'logs__row',
+            `logs__row--${statusColor}`,
             {
                 'logs__cell--detailed': isDetailed,
             },
@@ -308,6 +346,56 @@ const Row = memo(
                 <ResponseCell {...rowProps} />
 
                 <ClientCell {...rowProps} />
+
+                <div className="logs-mobile-card">
+                    <div className="logs-mobile-card__top">
+                        <div className="logs-mobile-card__domain-wrap">
+                            {dnssec_enabled && rowProps.answer_dnssec && (
+                                <svg className="icons icon--15 icon--green logs-mobile-card__icon" aria-hidden="true">
+                                    <use xlinkHref="#lock" />
+                                </svg>
+                            )}
+                            {rowProps.tracker && (
+                                <svg className="icons icon--15 icon--green logs-mobile-card__icon" aria-hidden="true">
+                                    <use xlinkHref="#privacy" />
+                                </svg>
+                            )}
+                            <span className="logs-mobile-card__domain" title={displayDomain}>
+                                {displayDomain}
+                            </span>
+                        </div>
+                        <span className={classNames('logs-status-pill', `logs-status-pill--${statusColor}`)}>
+                            {statusLabel}
+                        </span>
+                    </div>
+
+                    <div className="logs-mobile-card__middle">
+                        <div className="logs-mobile-card__client" title={rowProps.client}>
+                            {countryCode && <span className="geo-cc-pill">{countryCode}</span>}
+                            <span className="logs-mobile-card__client-text">{clientDisplay}</span>
+                        </div>
+
+                        <div className="logs-mobile-card__time-wrap">
+                            <span className="logs__time">{formattedTime}</span>
+                            <span className="logs-mobile-card__chevron" aria-hidden="true">›</span>
+                        </div>
+                    </div>
+
+                    {(rowProps.type || protocolLabel || rowProps.cached || ruleOrElapsed) && (
+                        <div className="logs-mobile-card__chips">
+                            {rowProps.type && <span className="logs-mobile-card__chip">{rowProps.type}</span>}
+                            {protocolLabel && <span className="logs-mobile-card__chip">{protocolLabel}</span>}
+                            {rowProps.cached && (
+                                <span className="logs-mobile-card__chip logs-mobile-card__chip--cache">Cache</span>
+                            )}
+                            {ruleOrElapsed && (
+                                <span className="logs-mobile-card__meta-detail" title={ruleOrElapsed}>
+                                    {ruleOrElapsed}
+                                </span>
+                            )}
+                        </div>
+                    )}
+                </div>
             </div>
         );
     },

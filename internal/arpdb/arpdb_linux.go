@@ -118,7 +118,7 @@ func parseNeighbor(line string) (n *Neighbor) {
 	}
 
 	mac, err := net.ParseMAC(fields[3])
-	if err != nil {
+	if err != nil || isZeroMAC(mac) {
 		return nil
 	}
 
@@ -126,6 +126,16 @@ func parseNeighbor(line string) (n *Neighbor) {
 		IP:  ip,
 		MAC: mac,
 	}
+}
+
+func isZeroMAC(mac net.HardwareAddr) bool {
+	for _, b := range mac {
+		if b != 0 {
+			return false
+		}
+	}
+
+	return len(mac) > 0
 }
 
 // Neighbors implements the [Interface] interface for *fsysARPDB.

@@ -194,3 +194,47 @@ func newSVCBHintsAnswer(target string, hints []dns.SVCBKeyValue) (rrs []dns.RR) 
 		},
 	}}
 }
+
+func TestServer_BlockedServicesCanaryNXDOMAIN(t *testing.T) {
+	f, err := filtering.New(&filtering.Config{
+		Logger:       testLogger,
+		BlockingMode: filtering.BlockingModeDefault,
+	}, nil)
+	require.NoError(t, err)
+	f.SetEnabled(true)
+
+	s, err := NewServer(DNSCreateParams{
+		DHCPServer:        &testDHCP{},
+		DNSFilter:         f,
+		PrivateNets:       netutil.SubnetSetFunc(netutil.IsLocallyServed),
+		Logger:            testLogger,
+		TLSConfigProvider: testTLSConfigProvider,
+	})
+	require.NoError(t, err)
+
+	ctx := testutil.ContextWithTimeout(t, testTimeout)
+	for _, canary := range []string{
+		"use-application-dns.net.",
+		"mask.icloud.com.",
+		"mask-h2.icloud.com.",
+		"_dns.resolver.arpa.",
+	} {
+		req := (&dns.Msg{}).SetQuestion(canary, dns.TypeA)
+		pctx := &proxy.DNSContext{Req: req}
+		resp := s.genDNSFilterMessage(ctx, testLogger, pctx, &filtering.Result{
+			IsFiltered:  true,
+			Reason:      filtering.FilteredBlockedService,
+			ServiceName: filtering.AntiBypassServiceID,
+		})
+		assert.Equal(t, dns.RcodeNameError, resp.Rcode, canary)
+	}
+
+	req := (&dns.Msg{}).SetQuestion("youtube.com.", dns.TypeA)
+	pctx := &proxy.DNSContext{Req: req}
+	resp := s.genDNSFilterMessage(ctx, testLogger, pctx, &filtering.Result{
+		IsFiltered:  true,
+		Reason:      filtering.FilteredBlockedService,
+		ServiceName: "youtube",
+	})
+	assert.Equal(t, dns.RcodeSuccess, resp.Rcode)
+}

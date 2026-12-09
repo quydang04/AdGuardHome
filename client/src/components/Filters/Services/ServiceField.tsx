@@ -4,6 +4,8 @@ import { FieldValues, ControllerRenderProps } from 'react-hook-form';
 
 type Props = ControllerRenderProps<FieldValues> & {
     placeholder: string;
+    subtitle?: string;
+    tooltip?: string;
     disabled?: boolean;
     className?: string;
     icon?: string;
@@ -11,9 +13,20 @@ type Props = ControllerRenderProps<FieldValues> & {
 };
 
 export const ServiceField = React.forwardRef<HTMLInputElement, Props>(
-    ({ name, value, onChange, onBlur, placeholder, disabled, className, icon, error, ...rest }, ref) => (
+    (
+        { name, value, onChange, onBlur, placeholder, subtitle, tooltip, disabled, className, icon, error, ...rest },
+        ref,
+    ) => (
         <>
-            <label className={cn('service custom-switch', className)}>
+            <label
+                className={cn(
+                    'service custom-switch',
+                    {
+                        'service--checked': !!value,
+                    },
+                    className,
+                )}
+                title={tooltip || placeholder}>
                 <input
                     name={name}
                     type="checkbox"
@@ -28,9 +41,13 @@ export const ServiceField = React.forwardRef<HTMLInputElement, Props>(
 
                 <span className="service__switch custom-switch-indicator"></span>
 
-                <span className="service__text" title={placeholder}>
-                    {placeholder}
+                <span className="service__info">
+                    <span className="service__text" title={placeholder}>
+                        {placeholder}
+                    </span>
+                    {subtitle && <span className="service__meta">{subtitle}</span>}
                 </span>
+
                 {icon && <div dangerouslySetInnerHTML={{ __html: window.atob(icon) }} className="service__icon" />}
             </label>
 

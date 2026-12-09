@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
+	"sync"
+	"time"
 
 	"github.com/AdguardTeam/AdGuardHome/internal/aghalg"
 	"github.com/AdguardTeam/AdGuardHome/internal/aghhttp"
@@ -15,6 +17,7 @@ import (
 	"github.com/AdguardTeam/AdGuardHome/internal/schedule"
 	"github.com/AdguardTeam/AdGuardHome/internal/whois"
 	"github.com/AdguardTeam/golibs/logutil/slogutil"
+	"github.com/AdguardTeam/golibs/netutil"
 )
 
 // clientJSON is a common structure used by several handlers to deal with
@@ -588,6 +591,12 @@ func (clients *clientsContainer) handleSearchClient(w http.ResponseWriter, r *ht
 
 	data := make([]map[string]*clientJSON, 0, len(q.Clients))
 	params := &client.FindParams{}
+	parsedIDs := make([]string, 0, len(q.Clients))
+	parsedParams := make([]client.FindParams, 0, len(q.Clients))
+
+	var needARPRefresh bool
+	var pendingPublic []netip.Addr
+	seenPublic := make(map[netip.Addr]struct{})
 
 	for _, c := range q.Clients {
 		idStr := c.ID
@@ -598,8 +607,52 @@ func (clients *clientsContainer) handleSearchClient(w http.ResponseWriter, r *ht
 			continue
 		}
 
+		parsedIDs = append(parsedIDs, idStr)
+		parsedParams = append(parsedParams, *params)
+
+		ip := params.RemoteIP
+		if !ip.IsValid() {
+			continue
+		}
+
+		rc := clients.storage.ClientRuntime(ip)
+		if ip.IsPrivate() && (rc == nil || len(rc.MAC()) == 0) {
+			needARPRefresh = true
+		}
+
+		if !netutil.IsSpecialPurpose(ip) && (rc == nil || rc.WHOIS() == nil) {
+			if _, ok := seenPublic[ip]; !ok {
+				seenPublic[ip] = struct{}{}
+				pendingPublic = append(pendingPublic, ip)
+			}
+		}
+	}
+
+	if needARPRefresh {
+		clients.storage.ReloadARPIfStale(ctx, 15*time.Second)
+	}
+
+	if len(pendingPublic) > 0 && globalContext.dnsServer != nil {
+		enrichCtx, enrichCancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+		var wg sync.WaitGroup
+		sem := make(chan struct{}, 6)
+		for _, ip := range pendingPublic {
+			wg.Add(1)
+			go func(addr netip.Addr) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				_ = globalContext.dnsServer.LookupClientWHOIS(enrichCtx, addr)
+			}(ip)
+		}
+		wg.Wait()
+		enrichCancel()
+	}
+
+	for i, idStr := range parsedIDs {
+		p := parsedParams[i]
 		data = append(data, map[string]*clientJSON{
-			idStr: clients.findClient(idStr, params),
+			idStr: clients.findClient(idStr, &p),
 		})
 	}
 

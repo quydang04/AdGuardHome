@@ -26,7 +26,7 @@ const DateCell = ({ time }: DateCellProps) => {
                 {formattedTime}
             </div>
             {isDetailed && (
-                <div className="detailed-info d-none d-sm-block text-truncate" title={formattedDate}>
+                <div className="detailed-info text-truncate" title={formattedDate}>
                     {formattedDate}
                 </div>
             )}

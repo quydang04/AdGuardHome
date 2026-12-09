@@ -419,6 +419,47 @@ var ouiVendors = map[string]string{
 	"50:8A:06": "Tuya",
 	"70:89:76": "Tuya",
 	"D8:F1:5B": "Espressif",
+	"00:1C:14": "VMware",
+	"00:16:3E": "Xen",
+	"02:42:AC": "Docker",
+	"8C:8D:28": "Intel",
+	"D8:F8:83": "Intel",
+	"1C:1B:0D": "Realtek",
+	"52:54:4C": "Realtek",
+	"00:1D:60": "ASUS",
+	"10:BF:48": "ASUS",
+	"30:5A:3A": "ASUS",
+	"38:2C:4A": "ASUS",
+	"AC:9E:17": "ASUS",
+	"B0:6E:BF": "ASUS",
+	"D4:5D:64": "ASUS",
+	"F0:2F:74": "ASUS",
+	"04:D9:F5": "ASUS",
+	"34:97:F6": "ASUS",
+	"50:EB:F6": "ASUS",
+	"18:31:BF": "ASUS",
+	"70:8B:CD": "ASUS",
+	"1C:3B:F3": "TP-Link",
+	"54:AF:97": "TP-Link",
+	"60:32:B1": "TP-Link",
+	"AC:84:C6": "TP-Link",
+	"B0:95:75": "TP-Link",
+	"C0:06:C3": "TP-Link",
+	"E4:C3:2A": "TP-Link",
+	"00:18:01": "Netgear",
+	"20:4E:7F": "Netgear",
+	"28:C6:8E": "Netgear",
+	"44:94:FC": "Netgear",
+	"A0:04:60": "Netgear",
+	"C4:04:15": "Netgear",
+	"00:1B:11": "D-Link",
+	"1C:7E:E5": "D-Link",
+	"28:10:7B": "D-Link",
+	"C8:BE:19": "D-Link",
+	"00:1E:58": "D-Link",
+	"88:36:6C": "EFM Networks",
+	"00:26:66": "EFM Networks",
+	"00:08:9F": "EFM Networks",
 }
 
 // LookupMACVendor resolves the IEEE OUI hardware vendor for mac and reports
@@ -452,29 +493,29 @@ func InferDeviceType(name, vendor string) string {
 		return "phone"
 	case hasAnyToken(combined, "ipad", "tablet", "tab-", "matepad", "kindle"):
 		return "tablet"
-	case hasAnyToken(combined, "macbook", "laptop", "thinkpad", "ideapad", "zenbook", "vivobook", "xps", "latitude", "inspiron", "notebook", "surface"):
+	case hasAnyToken(combined, "macbook", "mbp", "mba", "laptop", "thinkpad", "ideapad", "zenbook", "vivobook", "xps", "latitude", "inspiron", "notebook", "surface"):
 		return "laptop"
 	case hasAnyToken(combined, "imac", "mac-mini", "macmini", "mac-studio", "desktop", "workstation", "windows", "pc-", "-pc"):
 		return "desktop"
-	case hasAnyToken(combined, "apple-tv", "appletv", "chromecast", "bravia", "webos", "tizen", "roku", "firetv", "smarttv", "smart-tv", "tv"):
+	case hasAnyToken(combined, "apple-tv", "appletv", "chromecast", "bravia", "webos", "lgwebos", "tizen", "roku", "firetv", "firestick", "mibox", "mi-box", "nvidia-shield", "hisense", "tcl", "smarttv", "smart-tv", "tv"):
 		return "tv"
 	case hasAnyToken(combined, "ps4", "ps5", "playstation", "xbox", "nintendo", "steamdeck"):
 		return "console"
-	case hasAnyToken(combined, "synology", "qnap", "truenas", "nas", "diskstation"):
+	case hasAnyToken(combined, "synology", "xpenology", "qnap", "truenas", "unraid", "nas", "diskstation"):
 		return "nas"
-	case hasAnyToken(combined, "vmware", "virtualbox", "qemu", "kvm", "hyper-v", "proxmox", "docker", "kubernetes"):
+	case hasAnyToken(combined, "vmware", "virtualbox", "qemu", "kvm", "hyper-v", "proxmox", "pve", "esxi", "docker", "kubernetes"):
 		return "vm"
-	case hasAnyToken(combined, "router", "gateway", "openwrt", "mikrotik", "ubiquiti", "unifi", "tp-link", "draytek", "asuswrt", "zte", "fritz"):
+	case hasAnyToken(combined, "router", "gateway", "openwrt", "mikrotik", "ubiquiti", "unifi", "tp-link", "archer", "deco", "orbi", "eero", "netgear", "d-link", "draytek", "asuswrt", "rt-ax", "zte", "fritz", "efm"):
 		return "router"
-	case hasAnyToken(combined, "espressif", "tuya", "sonoff", "shelly", "esp32", "esp8266", "esp-", "homekit", "camera", "cam-", "printer", "epson", "canon", "brother", "echo", "alexa", "amazon"):
+	case hasAnyToken(combined, "espressif", "tuya", "sonoff", "shelly", "tapo", "kasa", "ezviz", "hikvision", "dahua", "imou", "aqara", "yeelight", "roborock", "dreame", "esp32", "esp8266", "esp-", "homekit", "homepod", "camera", "cam-", "printer", "epson", "canon", "brother", "echo", "alexa", "amazon"):
 		return "iot"
 	case hasAnyToken(combined, "raspberry", "ubuntu", "debian", "server", "homelab", "linux"):
 		return "server"
-	case hasAnyToken(combined, "apple"):
+	case hasAnyToken(combined, "apple", "watch"):
 		return "phone"
 	case hasAnyToken(combined, "samsung", "xiaomi", "huawei"):
 		return "phone"
-	case hasAnyToken(combined, "dell", "hp", "lenovo", "asus", "msi", "intel", "microsoft"):
+	case hasAnyToken(combined, "dell", "hp", "lenovo", "asus", "msi", "intel", "realtek", "microsoft"):
 		return "laptop"
 	default:
 		return ""

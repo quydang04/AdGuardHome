@@ -11,7 +11,7 @@ import Card from '../ui/Card';
 import Cell from '../ui/Cell';
 import EmptyCardState from '../ui/EmptyCardState';
 import LogsSearchLink from '../ui/LogsSearchLink';
-import { DeviceTypeIcon, getClientSubtitleText } from './MobileStatsList';
+import { DeviceTypeIcon } from './MobileStatsList';
 import { useClientBlock } from './useClientBlock';
 
 import { formatNumber, getPercent, sortIp } from '../../helpers/helpers';
@@ -22,10 +22,15 @@ import {
     STATUS_COLORS,
     TABLES_MIN_ROWS,
 } from '../../helpers/constants';
-import { renderFormattedClientCell } from '../../helpers/renderFormattedClientCell';
+import {
+    getClientDisplayName,
+    getDeviceMetaBadge,
+    getFormattedWhois,
+    renderFormattedClientCell,
+} from '../../helpers/renderFormattedClientCell';
 import { RootState } from '../../initialState';
 
-const getClientsPercentColor = (percent: number) => {
+export const getClientsPercentColor = (percent: number) => {
     if (percent > 50) {
         return STATUS_COLORS.green;
     }
@@ -193,7 +198,14 @@ const Clients = ({ refreshButton, subtitle }: ClientsProps) => {
                                 const percent = getPercent(numDnsQueries, count);
                                 const disallowed = Boolean(info?.disallowed);
                                 const disallowedRule = info?.disallowed_rule || '';
-                                const subtitleText = getClientSubtitleText(info);
+                                const displayName = getClientDisplayName(info);
+                                const countryCode = info?.whois_info?.country_code;
+                                const deviceMeta = getDeviceMetaBadge(ip, info);
+                                const whoisAvailable = Boolean(
+                                    info?.whois_info && Object.keys(info.whois_info).length > 0,
+                                );
+                                const whoisNode = whoisAvailable ? getFormattedWhois(info.whois_info) : null;
+                                const barColor = disallowed ? '#f97316' : getClientsPercentColor(percent);
 
                                 return (
                                     <div
@@ -206,11 +218,18 @@ const Clients = ({ refreshButton, subtitle }: ClientsProps) => {
                                             <Link
                                                 to={`logs?search="${encodeURIComponent(ip)}"`}
                                                 className="mobile-client-card__name">
-                                                {ip}
+                                                {countryCode && !whoisNode && (
+                                                    <span className="geo-cc-pill mr-1">{countryCode}</span>
+                                                )}
+                                                {displayName ? (
+                                                    <>
+                                                        {displayName}{' '}
+                                                        <small className="mobile-client-card__ip">({ip})</small>
+                                                    </>
+                                                ) : (
+                                                    ip
+                                                )}
                                             </Link>
-                                            {info?.whois_info?.country_code && (
-                                                <span className="geo-cc-pill">{info.whois_info.country_code}</span>
-                                            )}
                                             {!disallowed && disallowedRule && (
                                                 <span className="client-status-badge client-status-badge--allowed ml-auto">
                                                     {t('client_status_allowed', 'Allowed')}
@@ -223,7 +242,16 @@ const Clients = ({ refreshButton, subtitle }: ClientsProps) => {
                                             )}
                                         </div>
 
-                                        <div className="mobile-client-card__subtitle">{subtitleText}</div>
+                                        {(deviceMeta || whoisNode) && (
+                                            <div className="mobile-client-card__subtitle">
+                                                {deviceMeta}
+                                                {whoisNode && (
+                                                    <div className="logs__text logs__text--wrap logs__text--whois">
+                                                        {whoisNode}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        )}
 
                                         <div className="mobile-client-card__stats">
                                             <span className="mobile-client-card__count">
@@ -235,7 +263,7 @@ const Clients = ({ refreshButton, subtitle }: ClientsProps) => {
                                                     className="mobile-client-card__bar-fill"
                                                     style={{
                                                         width: `${Math.min(Math.max(percent, 0), 100)}%`,
-                                                        backgroundColor: disallowed ? '#f97316' : '#94a3b8',
+                                                        backgroundColor: barColor,
                                                     }}
                                                 />
                                             </div>

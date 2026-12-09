@@ -3,7 +3,7 @@ import { shallowEqual, useSelector } from 'react-redux';
 import classNames from 'classnames';
 import React from 'react';
 import { getRulesToFilterList, formatElapsedMs, getFilterNames, getServiceName } from '../../../helpers/helpers';
-import { FILTERED_STATUS, FILTERED_STATUS_TO_META_MAP } from '../../../helpers/constants';
+import { FILTERED_STATUS, FILTERED_STATUS_TO_META_MAP, QUERY_STATUS_COLORS } from '../../../helpers/constants';
 
 import IconTooltip from './IconTooltip';
 import { RootState } from '../../../initialState';
@@ -51,8 +51,11 @@ const ResponseCell = ({
 
     const isBlockedByResponse = Boolean(originalResponse?.length) && isBlocked;
 
+    const statusMeta = FILTERED_STATUS_TO_META_MAP[reason];
+    const statusColor = statusMeta?.COLOR ?? QUERY_STATUS_COLORS.WHITE;
+
     const statusLabel = t(
-        isBlockedByResponse ? 'blocked_by_cname_or_ip' : FILTERED_STATUS_TO_META_MAP[reason]?.LABEL || reason,
+        isBlockedByResponse ? 'blocked_by_cname_or_ip' : statusMeta?.LABEL || reason,
     );
 
     const boldStatusLabel = <span className="font-weight-bold">{statusLabel}</span>;
@@ -122,7 +125,7 @@ const ResponseCell = ({
     return (
         <div className="logs__cell logs__cell--response" role="gridcell">
             <IconTooltip
-                className={classNames('icons mr-4 icon--24 icon--lightgray logs__question', { 'my-3': isDetailed })}
+                className="icons icon--20 icon--lightgray logs__question"
                 columnClass="grid grid--limited"
                 tooltipClass="px-5 pb-5 pt-4 mw-75 custom-tooltip__response-details"
                 contentItemClass="text-truncate key-colon o-hidden"
@@ -132,13 +135,15 @@ const ResponseCell = ({
                 placement="bottom"
             />
 
-            <div className="text-truncate">
-                <div className="text-truncate" title={statusLabel}>
-                    {statusLabel}
+            <div className="text-truncate logs__response-body">
+                <div className="logs__response-status-row" title={statusLabel}>
+                    <span className={classNames('logs-status-pill logs-status-pill--desktop', `logs-status-pill--${statusColor}`)}>
+                        {statusLabel}
+                    </span>
                 </div>
 
                 {isDetailed && (
-                    <div className="detailed-info d-none d-sm-block pt-1 text-truncate" title={detailedInfo}>
+                    <div className="detailed-info text-truncate" title={detailedInfo}>
                         {detailedInfo}
                     </div>
                 )}

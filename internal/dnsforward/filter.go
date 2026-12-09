@@ -119,7 +119,7 @@ func (s *Server) filterDNSResponse(
 	dctx *dnsContext,
 ) (err error) {
 	setts := dctx.setts
-	if !setts.FilteringEnabled {
+	if !setts.FilteringEnabled && len(setts.ServicesRules) == 0 {
 		return nil
 	}
 

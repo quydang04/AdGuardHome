@@ -1,16 +1,10 @@
 import React from 'react';
-
 import { Trans } from 'react-i18next';
+import { useForm } from 'react-hook-form';
 
-import { Controller, useForm } from 'react-hook-form';
+import { BlockedService, ServicesPicker } from './ServicesPicker';
 
-import { ServiceField } from './ServiceField';
-
-export type BlockedService = {
-    id: string;
-    name: string;
-    icon_svg: string;
-};
+export type { BlockedService };
 
 type FormValues = {
     blocked_services: Record<string, boolean>;
@@ -32,61 +26,24 @@ export const Form = ({ initialValues, blockedServices, processing, processingSet
         formState: { isSubmitting },
     } = useForm<FormValues>({
         mode: 'onBlur',
+        shouldUnregister: false,
         defaultValues: initialValues,
     });
-
-    const handleToggleAllServices = async (isSelected: boolean) => {
-        blockedServices.forEach((service: BlockedService) => setValue(`blocked_services.${service.id}`, isSelected));
-    };
 
     return (
         <form onSubmit={handleSubmit(onSubmit)}>
             <div className="form__group">
-                <div className="row mb-4">
-                    <div className="col-6">
-                        <button
-                            type="button"
-                            data-testid="blocked_services_block_all"
-                            className="btn btn-secondary btn-block"
-                            disabled={processing || processingSet}
-                            onClick={() => handleToggleAllServices(true)}>
-                            <Trans>block_all</Trans>
-                        </button>
-                    </div>
-
-                    <div className="col-6">
-                        <button
-                            type="button"
-                            data-testid="blocked_services_unblock_all"
-                            className="btn btn-secondary btn-block"
-                            disabled={processing || processingSet}
-                            onClick={() => handleToggleAllServices(false)}>
-                            <Trans>unblock_all</Trans>
-                        </button>
-                    </div>
-                </div>
-
-                <div className="services">
-                    {blockedServices.map((service: BlockedService) => (
-                        <Controller
-                            key={service.id}
-                            name={`blocked_services.${service.id}`}
-                            control={control}
-                            render={({ field }) => (
-                                <ServiceField
-                                    {...field}
-                                    data-testid={`blocked_services_${service.id}`}
-                                    placeholder={service.name}
-                                    disabled={processing || processingSet}
-                                    icon={service.icon_svg}
-                                />
-                            )}
-                        />
-                    ))}
-                </div>
+                <ServicesPicker
+                    services={blockedServices}
+                    control={control}
+                    setValue={setValue}
+                    disabled={processing || processingSet}
+                    fieldTestIdPrefix="blocked_services"
+                    bulkTestIdPrefix="blocked_services"
+                />
             </div>
 
-            <div className="btn-list">
+            <div className="services-save-bar">
                 <button
                     type="submit"
                     data-testid="blocked_services_save"

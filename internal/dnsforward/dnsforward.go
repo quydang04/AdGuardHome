@@ -25,6 +25,7 @@ import (
 	"github.com/AdguardTeam/AdGuardHome/internal/querylog"
 	"github.com/AdguardTeam/AdGuardHome/internal/rdns"
 	"github.com/AdguardTeam/AdGuardHome/internal/stats"
+	"github.com/AdguardTeam/AdGuardHome/internal/whois"
 	"github.com/AdguardTeam/dnsproxy/proxy"
 	"github.com/AdguardTeam/dnsproxy/upstream"
 	"github.com/AdguardTeam/golibs/errors"
@@ -342,6 +343,20 @@ func (s *Server) AddrProcConfig() (c *client.DefaultAddrProcConfig) {
 		UseRDNS:        s.conf.AddrProcConf.UseRDNS,
 		UseWHOIS:       s.conf.AddrProcConf.UseWHOIS,
 	}
+}
+
+// LookupClientWHOIS resolves WHOIS/GeoIP information for ip on demand when the
+// configured address processor supports [client.WHOISResolver].
+func (s *Server) LookupClientWHOIS(ctx context.Context, ip netip.Addr) *whois.Info {
+	s.serverLock.RLock()
+	ap := s.addrProc
+	s.serverLock.RUnlock()
+
+	if resolver, ok := ap.(client.WHOISResolver); ok && resolver != nil {
+		return resolver.LookupWHOIS(ctx, ip)
+	}
+
+	return nil
 }
 
 // UpstreamTimeout returns the current upstream timeout configuration.

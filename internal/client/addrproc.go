@@ -25,6 +25,12 @@ type AddressProcessor interface {
 	Close() (err error)
 }
 
+// WHOISResolver is an optional interface implemented by [AddressProcessor]
+// values that can resolve and cache WHOIS/GeoIP metadata on demand.
+type WHOISResolver interface {
+	LookupWHOIS(ctx context.Context, ip netip.Addr) *whois.Info
+}
+
 // EmptyAddrProc is an [AddressProcessor] that does nothing.
 type EmptyAddrProc struct{}
 
@@ -136,6 +142,15 @@ type DefaultAddrProc struct {
 	// enableLANDiscovery enables fallback mDNS/NetBIOS/OS name discovery for
 	// private IP addresses.
 	enableLANDiscovery bool
+
+	// lanCache caches recent discoverLANHost results per IP to avoid repeated
+	// network probes on burst DNS queries while allowing fast recovery.
+	lanCache sync.Map
+}
+
+type lanCacheEntry struct {
+	host      string
+	expiresAt time.Time
 }
 
 const (
@@ -307,10 +322,41 @@ func (p *DefaultAddrProc) processRDNS(ctx context.Context, ip netip.Addr) (host 
 	}
 
 	if p.enableLANDiscovery && ip.IsPrivate() {
+		now := time.Now()
+		if v, ok := p.lanCache.Load(ip); ok {
+			entry := v.(lanCacheEntry)
+			if now.Before(entry.expiresAt) {
+				return entry.host
+			}
+		}
+
 		host = discoverLANHost(ctx, ip)
+		ttl := 1 * time.Minute
+		if host != "" {
+			ttl = 5 * time.Minute
+		}
+		p.lanCache.Store(ip, lanCacheEntry{
+			host:      host,
+			expiresAt: now.Add(ttl),
+		})
 	}
 
 	return host
+}
+
+// LookupWHOIS resolves WHOIS/GeoIP information for ip on demand (using cache
+// when fresh) and persists any newly discovered data into the address updater.
+func (p *DefaultAddrProc) LookupWHOIS(ctx context.Context, ip netip.Addr) *whois.Info {
+	if !ip.IsValid() || netutil.IsSpecialPurpose(ip) {
+		return nil
+	}
+
+	info, changed := p.whois.Process(ctx, ip)
+	if info != nil && changed {
+		p.addrUpdater.UpdateAddress(ctx, ip, "", info)
+	}
+
+	return info
 }
 
 // shouldResolve returns false if ip is a loopback address, or ip is private and

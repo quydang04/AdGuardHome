@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -164,6 +165,12 @@ type Storage struct {
 	// information is updated.  It must be greater than zero.
 	arpClientsUpdatePeriod time.Duration
 
+	// lastARPReloadMu protects lastARPReload.
+	lastARPReloadMu sync.Mutex
+
+	// lastARPReload records the timestamp of the last ARP reload.
+	lastARPReload time.Time
+
 	// runtimeSourceDHCP specifies whether to update [SourceDHCP] information
 	// of runtime clients.
 	runtimeSourceDHCP bool
@@ -240,6 +247,28 @@ func (s *Storage) periodicARPUpdate(ctx context.Context) {
 // ReloadARP reloads runtime clients from ARP, if configured.
 func (s *Storage) ReloadARP(ctx context.Context) {
 	if s.arpDB != nil {
+		s.lastARPReloadMu.Lock()
+		s.lastARPReload = time.Now()
+		s.lastARPReloadMu.Unlock()
+		s.addFromSystemARP(ctx)
+	}
+}
+
+// ReloadARPIfStale reloads ARP entries if more than maxAge has elapsed since
+// the previous ARP reload.
+func (s *Storage) ReloadARPIfStale(ctx context.Context, maxAge time.Duration) {
+	if s.arpDB == nil {
+		return
+	}
+
+	s.lastARPReloadMu.Lock()
+	stale := time.Since(s.lastARPReload) >= maxAge
+	if stale {
+		s.lastARPReload = time.Now()
+	}
+	s.lastARPReloadMu.Unlock()
+
+	if stale {
 		s.addFromSystemARP(ctx)
 	}
 }
@@ -251,8 +280,7 @@ func (s *Storage) addFromSystemARP(ctx context.Context) {
 	defer s.mu.Unlock()
 
 	if err := s.arpDB.Refresh(ctx); err != nil {
-		s.arpDB = arpdb.Empty{}
-		s.logger.ErrorContext(ctx, "refreshing arp container", slogutil.KeyError, err)
+		s.logger.DebugContext(ctx, "refreshing arp container", slogutil.KeyError, err)
 
 		return
 	}
@@ -278,6 +306,17 @@ func (s *Storage) addFromSystemARP(ctx context.Context) {
 	)
 }
 
+func isVirtualContainerInterface(name string) bool {
+	n := strings.ToLower(name)
+	return n == "docker0" ||
+		strings.HasPrefix(n, "docker") ||
+		strings.HasPrefix(n, "br-") ||
+		strings.HasPrefix(n, "veth") ||
+		strings.HasPrefix(n, "cni") ||
+		strings.HasPrefix(n, "flannel") ||
+		strings.HasPrefix(n, "virbr")
+}
+
 // addLocalHostInterfaces populates the host's own active LAN interface IPs
 // with the OS hostname and NIC MAC address so local traffic appears identified.
 func (s *Storage) addLocalHostInterfaces() {
@@ -285,6 +324,7 @@ func (s *Storage) addLocalHostInterfaces() {
 	if err != nil {
 		hostname = ""
 	}
+	inDocker := os.Getenv("ADGUARD_HOME_DOCKER") != ""
 
 	ifaces, err := net.Interfaces()
 	if err != nil {
@@ -292,7 +332,7 @@ func (s *Storage) addLocalHostInterfaces() {
 	}
 
 	for _, iface := range ifaces {
-		if iface.Flags&net.FlagUp == 0 || len(iface.HardwareAddr) == 0 {
+		if iface.Flags&net.FlagUp == 0 || len(iface.HardwareAddr) == 0 || isVirtualContainerInterface(iface.Name) {
 			continue
 		}
 		addrs, err := iface.Addrs()
@@ -314,9 +354,16 @@ func (s *Storage) addLocalHostInterfaces() {
 			}
 			rc := s.runtimeIndex.client(addr)
 			if rc == nil {
+				if inDocker {
+					// Inside Docker bridge mode, os.Hostname() is the container ID hash,
+					// so don't pollute runtime clients with container hostnames.
+					continue
+				}
 				rc = s.runtimeIndex.setInfo(addr, SourceARP, []string{hostname})
-			} else if _, curHost := rc.Info(); curHost == "" && hostname != "" {
-				rc = s.runtimeIndex.setInfo(addr, SourceARP, []string{hostname})
+			} else if !inDocker {
+				if _, curHost := rc.Info(); curHost == "" && hostname != "" {
+					rc = s.runtimeIndex.setInfo(addr, SourceARP, []string{hostname})
+				}
 			}
 			if len(rc.MAC()) == 0 {
 				rc.setMAC(iface.HardwareAddr)

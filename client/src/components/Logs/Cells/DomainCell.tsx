@@ -46,16 +46,14 @@ const DomainCell = ({
 
     const hasTracker = !!tracker;
 
-    const lockIconClass = classNames('icons icon--24 d-none d-sm-block', {
+    const lockIconClass = classNames('icons icon--20 logs__domain-icon', {
         'icon--green': answer_dnssec,
         'icon--disabled': !answer_dnssec,
-        'my-3': isDetailed,
     });
 
-    const privacyIconClass = classNames('icons mx-2 icon--24 d-none d-sm-block logs__question', {
+    const privacyIconClass = classNames('icons icon--20 logs__question logs__domain-icon', {
         'icon--green': hasTracker,
         'icon--disabled': !hasTracker,
-        'my-3': isDetailed,
     });
 
     const protocol = t(SCHEME_TO_PROTOCOL_MAP[client_proto]) || '';
@@ -136,8 +134,8 @@ const DomainCell = ({
         ? requestDetails.concat(getGrid(knownTrackerDataObj, 'known_tracker', 'pt-4'))
         : requestDetails;
 
-    const valueClass = classNames('w-100 text-truncate', {
-        'px-2 d-flex justify-content-center flex-column': isDetailed,
+    const valueClass = classNames('w-100 text-truncate logs__domain-text', {
+        'd-flex justify-content-center flex-column': isDetailed,
     });
 
     const details = [ip, protocol].filter(Boolean).join(', ');
@@ -176,7 +174,7 @@ const DomainCell = ({
                     </div>
                 )}
                 {details && isDetailed && (
-                    <div className="detailed-info d-none d-sm-block text-truncate" title={details}>
+                    <div className="detailed-info text-truncate" title={details}>
                         {details}
                     </div>
                 )}

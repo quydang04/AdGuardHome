@@ -503,13 +503,24 @@ func (r Reason) Matched() bool {
 	return r != NotFilteredNotFound
 }
 
-// CheckHostRules tries to match the host against filtering rules only.
+// CheckHostRules tries to match the host against active blocked services first,
+// then filtering rules, preventing CNAME cloaking and HTTPS/SVCB RR bypasses.
 func (d *DNSFilter) CheckHostRules(host string, rrtype uint16, setts *Settings) (Result, error) {
-	return d.matchHost(strings.ToLower(host), rrtype, setts)
+	host = strings.ToLower(host)
+
+	res, err := d.matchBlockedServicesRules(host, rrtype, setts)
+	if err != nil {
+		return Result{}, fmt.Errorf("blocked services: %w", err)
+	}
+	if res.Reason.Matched() {
+		return res, nil
+	}
+
+	return d.matchHost(host, rrtype, setts)
 }
 
-// CheckHost tries to match the host against filtering rules, then safebrowsing
-// and parental control rules, if they are enabled.
+// CheckHost tries to match the host against blocked services, filtering rules,
+// then safebrowsing and parental control rules, if they are enabled.
 func (d *DNSFilter) CheckHost(
 	host string,
 	qtype uint16,
@@ -522,6 +533,16 @@ func (d *DNSFilter) CheckHost(
 	}
 
 	host = strings.ToLower(host)
+
+	// Hard-enforce active blocked services ahead of rewrites, /etc/hosts, and
+	// allowlists so exceptions or rewrites cannot bypass parental service blocks.
+	res, err = d.matchBlockedServicesRules(host, qtype, setts)
+	if err != nil {
+		return Result{}, fmt.Errorf("blocked services: %w", err)
+	}
+	if res.Reason.Matched() {
+		return res, nil
+	}
 
 	if setts.FilteringEnabled {
 		res = d.processRewrites(host, qtype)
@@ -1005,9 +1026,6 @@ func New(c *Config, blockFilters []Filter) (d *DNSFilter, err error) {
 	}, {
 		check: d.matchHost,
 		name:  "filtering",
-	}, {
-		check: d.matchBlockedServicesRules,
-		name:  "blocked services",
 	}, {
 		check: d.checkSafeBrowsing,
 		name:  "safe browsing",

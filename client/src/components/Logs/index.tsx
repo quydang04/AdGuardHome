@@ -213,22 +213,34 @@ const Logs = () => {
                 onRequestClose={closeModal}
                 style={{
                     content: {
-                        width: 'calc(100% - 32px)',
+                        width: 'calc(100% - 24px)',
                         height: 'fit-content',
+                        maxHeight: 'calc(100vh - 64px)',
+                        overflowY: 'auto',
                         left: '50%',
-                        top: 47,
+                        top: '50%',
                         padding: '0',
-                        maxWidth: '720px',
-                        transform: 'translateX(-50%)',
+                        maxWidth: '640px',
+                        transform: 'translate(-50%, -50%)',
+                        borderRadius: '14px',
+                        border: 'none',
+                        background: 'transparent',
                     },
                     overlay: {
-                        backgroundColor: 'rgba(0,0,0,0.5)',
+                        backgroundColor: 'rgba(0,0,0,0.6)',
+                        zIndex: 1050,
                     },
                 }}>
                 <div className="logs__modal-wrap">
-                    <svg className="icon icon--24 icon-cross d-block cursor--pointer" onClick={closeModal}>
-                        <use xlinkHref="#cross" />
-                    </svg>
+                    <button
+                        type="button"
+                        className="logs__modal-close"
+                        aria-label="Close"
+                        onClick={closeModal}>
+                        <svg className="icon icon--18">
+                            <use xlinkHref="#cross" />
+                        </svg>
+                    </button>
 
                     {processContent(detailedDataCurrent, buttonType)}
                 </div>
