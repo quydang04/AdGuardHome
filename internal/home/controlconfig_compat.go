@@ -39,12 +39,12 @@ type importSection struct {
 // legacySectionAliases maps the alternative top-level keys found in older
 // files to the current ones.
 var legacySectionAliases = map[string]string{
-	"query_log":    "querylog",
-	"stats":        "statistics",
-	"safe_search":  "safesearch",
-	"safebrowsing": "safebrowsing_enabled",
+	"query_log":     "querylog",
+	"stats":         "statistics",
+	"safe_search":   "safesearch",
+	"safebrowsing":  "safebrowsing_enabled",
 	"safe_browsing": "safebrowsing_enabled",
-	"parental":     "parental_enabled",
+	"parental":      "parental_enabled",
 }
 
 // decodeImport parses and normalizes an import file.  Sections that cannot be
@@ -414,6 +414,15 @@ func (web *webAPI) applyImportedRuntime(
 
 	if imp.Clients != nil && len(imp.Clients.Persistent) > 0 {
 		warnings = append(warnings, applyImportedClients(ctx, imp.Clients.Persistent)...)
+	}
+
+	if filteringChanged || imp.Clients != nil {
+		if globalContext.dnsServer != nil {
+			globalContext.dnsServer.ClearCache()
+		}
+		if globalContext.clients.storage != nil {
+			globalContext.clients.storage.ClearUpstreamCache()
+		}
 	}
 
 	if imp.DHCP != nil && globalContext.dhcpServer != nil {

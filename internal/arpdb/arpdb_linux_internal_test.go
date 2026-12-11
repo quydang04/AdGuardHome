@@ -3,6 +3,8 @@
 package arpdb
 
 import (
+	"context"
+	"io/fs"
 	"net"
 	"net/netip"
 	"sync"
@@ -100,4 +102,88 @@ func TestCmdARPDB_linux(t *testing.T) {
 
 		assert.Equal(t, wantNeighs, a.Neighbors())
 	})
+
+	t.Run("ip_neigh_edge_cases", func(t *testing.T) {
+		output := `
+192.168.1.10 dev eth0 lladdr aa:bb:cc:dd:ee:01 REACHABLE
+192.168.1.11 dev eth0 FAILED
+192.168.1.12 dev eth0 INCOMPLETE
+192.168.1.13 dev eth0 lladdr 00:00:00:00:00:00 STALE
+fe80::1 dev eth0 lladdr aa:bb:cc:dd:ee:02 router REACHABLE`
+
+		a := &cmdARPDB{
+			logger:  slogutil.NewDiscardLogger(),
+			cmdCons: agh.NewCommandConstructor("ip neigh", 0, output, nil),
+			parse:   parseIPNeigh,
+			cmd:     "ip",
+			args:    []string{"neigh"},
+			ns: &neighs{
+				mu: &sync.RWMutex{},
+				ns: make([]Neighbor, 0),
+			},
+		}
+
+		err := a.Refresh(testutil.ContextWithTimeout(t, testTimeout))
+		require.NoError(t, err)
+
+		assert.Equal(t, []Neighbor{{
+			IP:  netip.MustParseAddr("192.168.1.10"),
+			MAC: net.HardwareAddr{0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0x01},
+		}, {
+			IP:  netip.MustParseAddr("fe80::1"),
+			MAC: net.HardwareAddr{0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0x02},
+		}}, a.Neighbors())
+	})
+}
+
+func TestMergingARPDB(t *testing.T) {
+	ip4 := netip.MustParseAddr("192.168.1.10")
+	ip6 := netip.MustParseAddr("fe80::1234")
+	mac4 := net.HardwareAddr{0x00, 0x11, 0x22, 0x33, 0x44, 0x55}
+	mac6 := net.HardwareAddr{0x00, 0x11, 0x22, 0x33, 0x44, 0x66}
+
+	procDB := &TestARPDB{
+		OnRefresh: func(_ context.Context) error { return nil },
+		OnNeighbors: func() []Neighbor {
+			return []Neighbor{{IP: ip4, MAC: mac4}}
+		},
+	}
+	ipNeighDB := &TestARPDB{
+		OnRefresh: func(_ context.Context) error { return nil },
+		OnNeighbors: func() []Neighbor {
+			return []Neighbor{
+				{Name: "my-nas", IP: ip4, MAC: mac4},
+				{IP: ip6, MAC: mac6},
+			}
+		},
+	}
+	missingHostDB := &TestARPDB{
+		OnRefresh:   func(_ context.Context) error { return fs.ErrNotExist },
+		OnNeighbors: func() []Neighbor { return nil },
+	}
+	fallbackCalled := false
+	fallbackDB := &TestARPDB{
+		OnRefresh: func(_ context.Context) error {
+			fallbackCalled = true
+
+			return nil
+		},
+		OnNeighbors: func() []Neighbor { return nil },
+	}
+
+	m := &mergingARPDB{
+		primary:  []Interface{missingHostDB, procDB, ipNeighDB},
+		fallback: fallbackDB,
+		neighs: neighs{
+			mu: &sync.RWMutex{},
+			ns: make([]Neighbor, 0),
+		},
+	}
+
+	require.NoError(t, m.Refresh(testutil.ContextWithTimeout(t, testTimeout)))
+	assert.False(t, fallbackCalled)
+	assert.Equal(t, []Neighbor{
+		{Name: "my-nas", IP: ip4, MAC: mac4},
+		{IP: ip6, MAC: mac6},
+	}, m.Neighbors())
 }

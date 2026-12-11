@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Trans } from 'react-i18next';
 import { useForm } from 'react-hook-form';
 
@@ -11,7 +11,7 @@ type FormValues = {
 };
 
 interface FormProps {
-    initialValues: Record<string, boolean>;
+    initialValues: FormValues;
     blockedServices: BlockedService[];
     onSubmit: (values: FormValues) => void;
     processing: boolean;
@@ -23,12 +23,17 @@ export const Form = ({ initialValues, blockedServices, processing, processingSet
         handleSubmit,
         control,
         setValue,
+        reset,
         formState: { isSubmitting },
     } = useForm<FormValues>({
         mode: 'onBlur',
         shouldUnregister: false,
         defaultValues: initialValues,
     });
+
+    useEffect(() => {
+        reset(initialValues);
+    }, [initialValues, reset]);
 
     return (
         <form onSubmit={handleSubmit(onSubmit)}>

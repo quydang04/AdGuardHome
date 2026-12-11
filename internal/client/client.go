@@ -5,6 +5,7 @@
 package client
 
 import (
+	"context"
 	"encoding"
 	"fmt"
 	"net"
@@ -52,6 +53,9 @@ const (
 	SourceDHCP
 	SourceHostsFile
 	SourcePersistent
+	SourceLLMNR
+	SourceNetBIOS
+	SourceMDNS
 )
 
 // type check
@@ -70,6 +74,14 @@ func (cs Source) String() (s string) {
 		return "DHCP"
 	case SourceHostsFile:
 		return "etc/hosts"
+	case SourcePersistent:
+		return "persistent"
+	case SourceLLMNR:
+		return "LLMNR"
+	case SourceNetBIOS:
+		return "NetBIOS"
+	case SourceMDNS:
+		return "mDNS"
 	default:
 		return ""
 	}
@@ -83,6 +95,27 @@ func (cs Source) MarshalText() (text []byte, err error) {
 	return []byte(cs.String()), nil
 }
 
+// DeviceInfo carries enriched LAN client metadata discovered from network
+// protocols such as mDNS/DNS-SD, NetBIOS, LLMNR, or router PTR lookups.
+type DeviceInfo struct {
+	Host       string
+	MAC        net.HardwareAddr
+	Vendor     string
+	Model      string
+	DeviceType string
+	Source     Source
+}
+
+func (d DeviceInfo) isEmpty() bool {
+	return d.Host == "" && len(d.MAC) == 0 && d.Vendor == "" && d.Model == "" && d.DeviceType == ""
+}
+
+// DeviceInfoUpdater is an optional interface implemented by [AddressUpdater]
+// values that persist enriched LAN device metadata alongside hostnames.
+type DeviceInfoUpdater interface {
+	UpdateDeviceInfo(ctx context.Context, ip netip.Addr, info DeviceInfo)
+}
+
 // Runtime is a client information from different sources.
 type Runtime struct {
 	// ip is an IP address of a client.
@@ -91,11 +124,22 @@ type Runtime struct {
 	// whois is the filtered WHOIS information of a client.
 	whois *whois.Info
 
-	// mac is the hardware MAC address discovered from ARP or DHCP.
+	// mac is the hardware MAC address discovered from ARP, DHCP, or NetBIOS.
 	mac net.HardwareAddr
 
 	// vendor is the OUI hardware vendor resolved from mac.
 	vendor string
+
+	// model is the device model discovered via mDNS/DNS-SD or similar probes.
+	model string
+
+	// vendorHint stores a fallback vendor inferred from discovery protocols or
+	// device names (especially helpful for randomized/private MACs).
+	vendorHint string
+
+	// deviceTypeHint stores an explicit device category tag inferred during LAN
+	// discovery (e.g., from mDNS service type or model metadata).
+	deviceTypeHint string
 
 	// isRandomizedMAC is true when mac has the locally-administered unicast
 	// bit set.
@@ -110,6 +154,13 @@ type Runtime struct {
 	// information from the source.  Empty non-nil slice indicates that the data
 	// from the source is present, but empty.
 	rdns []string
+
+	// lan stores hostnames discovered by LAN discovery protocols (mDNS, NetBIOS,
+	// LLMNR), ordered below DHCP/hostsFile and above generic ARP/rDNS.
+	lan []string
+
+	// lanSource records the specific discovery protocol that populated lan.
+	lanSource Source
 
 	// dhcp is the DHCP information of a client.  nil indicates that there is no
 	// information from the source.  Empty non-nil slice indicates that the data
@@ -133,27 +184,44 @@ func NewRuntime(ip netip.Addr) (r *Runtime) {
 
 // Info returns a client information from the highest-priority source.
 func (r *Runtime) Info() (cs Source, host string) {
-	info := []string{}
+	lanSrc := r.lanSource
+	if lanSrc == 0 {
+		lanSrc = SourceMDNS
+	}
 
+	// First pass: prefer the highest-priority source that has a non-empty
+	// hostname so an empty ARP/DHCP entry never shadows discovered names.
+	switch {
+	case len(r.hostsFile) > 0 && r.hostsFile[0] != "":
+		return SourceHostsFile, r.hostsFile[0]
+	case len(r.dhcp) > 0 && r.dhcp[0] != "":
+		return SourceDHCP, r.dhcp[0]
+	case len(r.lan) > 0 && r.lan[0] != "":
+		return lanSrc, r.lan[0]
+	case len(r.rdns) > 0 && r.rdns[0] != "":
+		return SourceRDNS, r.rdns[0]
+	case len(r.arp) > 0 && r.arp[0] != "":
+		return SourceARP, r.arp[0]
+	}
+
+	// Second pass: preserve highest-priority empty-host source for source tag
+	// visibility when no hostname is known anywhere.
 	switch {
 	case r.hostsFile != nil:
-		cs, info = SourceHostsFile, r.hostsFile
+		return SourceHostsFile, ""
 	case r.dhcp != nil:
-		cs, info = SourceDHCP, r.dhcp
+		return SourceDHCP, ""
+	case r.lan != nil:
+		return lanSrc, ""
 	case r.rdns != nil:
-		cs, info = SourceRDNS, r.rdns
+		return SourceRDNS, ""
 	case r.arp != nil:
-		cs, info = SourceARP, r.arp
+		return SourceARP, ""
 	case r.whois != nil:
-		cs = SourceWHOIS
+		return SourceWHOIS, ""
+	default:
+		return 0, ""
 	}
-
-	if len(info) == 0 {
-		return cs, ""
-	}
-
-	// TODO(s.chzhen):  Return the full information.
-	return cs, info[0]
 }
 
 // setInfo sets a host as a client information from the cs.
@@ -172,6 +240,42 @@ func (r *Runtime) setInfo(cs Source, hosts []string) {
 		r.dhcp = hosts
 	case SourceHostsFile:
 		r.hostsFile = hosts
+	case SourceMDNS, SourceNetBIOS, SourceLLMNR:
+		r.lan = hosts
+		r.lanSource = cs
+	}
+}
+
+// setDeviceInfo stores enriched LAN metadata on r without clobbering existing
+// higher-confidence hardware MAC or model data unless missing.
+func (r *Runtime) setDeviceInfo(info DeviceInfo) {
+	if info.Host != "" {
+		if info.Source == SourceRDNS {
+			if len(r.rdns) == 0 {
+				r.rdns = []string{info.Host}
+			}
+		} else {
+			r.lan = []string{info.Host}
+			if info.Source != 0 {
+				r.lanSource = info.Source
+			} else {
+				r.lanSource = SourceMDNS
+			}
+		}
+	}
+
+	if len(r.mac) == 0 && len(info.MAC) > 0 {
+		r.setMAC(info.MAC)
+	}
+
+	if info.Model != "" {
+		r.model = info.Model
+	}
+	if info.Vendor != "" {
+		r.vendorHint = info.Vendor
+	}
+	if info.DeviceType != "" {
+		r.deviceTypeHint = info.DeviceType
 	}
 }
 
@@ -193,6 +297,34 @@ func (r *Runtime) MAC() (mac net.HardwareAddr) {
 // Vendor returns the OUI vendor name resolved for the client's MAC address.
 func (r *Runtime) Vendor() (vendor string) {
 	return r.vendor
+}
+
+// EffectiveVendor returns the resolved OUI vendor when known, falling back to
+// discovery vendor hints or hostname/model brand inference (such as Apple iPhones
+// using randomized MACs).
+func (r *Runtime) EffectiveVendor() (vendor string) {
+	if r.vendor != "" {
+		return r.vendor
+	}
+	if r.vendorHint != "" {
+		return r.vendorHint
+	}
+
+	_, host := r.Info()
+
+	return InferVendorFromName(host, r.model)
+}
+
+// Model returns the discovered hardware model name if known.
+func (r *Runtime) Model() (model string) {
+	return r.model
+}
+
+// DeviceType returns the normalized device category icon tag for r.
+func (r *Runtime) DeviceType() string {
+	_, host := r.Info()
+
+	return InferDeviceTypeWithHints(host, r.EffectiveVendor(), r.model, r.deviceTypeHint)
 }
 
 // IsRandomizedMAC returns true if the client's MAC address is locally
@@ -224,6 +356,9 @@ func (r *Runtime) unset(cs Source) {
 		r.dhcp = nil
 	case SourceHostsFile:
 		r.hostsFile = nil
+	case SourceMDNS, SourceNetBIOS, SourceLLMNR:
+		r.lan = nil
+		r.lanSource = 0
 	}
 }
 
@@ -233,8 +368,12 @@ func (r *Runtime) isEmpty() (ok bool) {
 		len(r.mac) == 0 &&
 		r.arp == nil &&
 		r.rdns == nil &&
+		r.lan == nil &&
 		r.dhcp == nil &&
-		r.hostsFile == nil
+		r.hostsFile == nil &&
+		r.model == "" &&
+		r.vendorHint == "" &&
+		r.deviceTypeHint == ""
 }
 
 // Addr returns an IP address of the client.
@@ -253,9 +392,14 @@ func (r *Runtime) clone() (c *Runtime) {
 		whois:           r.whois.Clone(),
 		mac:             slices.Clone(r.mac),
 		vendor:          r.vendor,
+		model:           r.model,
+		vendorHint:      r.vendorHint,
+		deviceTypeHint:  r.deviceTypeHint,
 		isRandomizedMAC: r.isRandomizedMAC,
 		arp:             slices.Clone(r.arp),
 		rdns:            slices.Clone(r.rdns),
+		lan:             slices.Clone(r.lan),
+		lanSource:       r.lanSource,
 		dhcp:            slices.Clone(r.dhcp),
 		hostsFile:       slices.Clone(r.hostsFile),
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/AdguardTeam/AdGuardHome/internal/dhcpd"
 	"github.com/AdguardTeam/AdGuardHome/internal/dhcpsvc"
 	"github.com/AdguardTeam/AdGuardHome/internal/dnsforward"
+	"github.com/AdguardTeam/AdGuardHome/internal/filtering"
 	"github.com/AdguardTeam/AdGuardHome/internal/whois"
 	"github.com/AdguardTeam/golibs/errors"
 	"github.com/AdguardTeam/golibs/hostsfile"
@@ -1469,4 +1470,201 @@ func BenchmarkStorage_Find(b *testing.B) {
 	//	BenchmarkStorage_Find/ip_address-8        	 6831823	       168.6 ns/op	     248 B/op	       2 allocs/op
 	//	BenchmarkStorage_Find/subnet-8            	 7209050	       167.5 ns/op	     256 B/op	       2 allocs/op
 	//	BenchmarkStorage_Find/mac_address-8       	 5776131	       199.7 ns/op	     256 B/op	       3 allocs/op
+}
+
+func TestStorage_ApplyClientFiltering_ARPMACAndMappedIPv6(t *testing.T) {
+	ctx := testutil.ContextWithTimeout(t, testTimeout)
+
+	cliMAC := errors.Must(net.ParseMAC("aa:bb:cc:dd:ee:ff"))
+	cliIP := netip.MustParseAddr("192.168.1.50")
+	mappedIP := netip.MustParseAddr("::ffff:192.168.1.50")
+
+	a := &testARPDB{
+		onRefresh: func(_ context.Context) (err error) { return nil },
+		onNeighbors: func() (ns []arpdb.Neighbor) {
+			return []arpdb.Neighbor{{
+				Name: "phone",
+				IP:   cliIP,
+				MAC:  cliMAC,
+			}}
+		},
+	}
+
+	s, err := client.NewStorage(ctx, &client.StorageConfig{
+		BaseLogger:             testLogger,
+		Logger:                 testLogger,
+		DHCP:                   client.EmptyDHCP{},
+		ARPDB:                  a,
+		ARPClientsUpdatePeriod: time.Hour,
+	})
+	require.NoError(t, err)
+
+	err = s.Add(ctx, &client.Persistent{
+		Name:                  "kid-phone",
+		UID:                   client.MustNewUID(),
+		MACs:                  []net.HardwareAddr{cliMAC},
+		UseOwnBlockedServices: true,
+		BlockedServices: &filtering.BlockedServices{
+			IDs: []string{"tiktok"},
+		},
+	})
+	require.NoError(t, err)
+
+	s.ReloadARP(ctx)
+
+	for _, addr := range []netip.Addr{cliIP, mappedIP} {
+		found, ok := s.Find(&client.FindParams{RemoteIP: addr})
+		require.True(t, ok, "Find must match %s via ARP MAC", addr)
+		assert.Equal(t, "kid-phone", found.Name)
+
+		loose, ok := s.FindLoose(addr, "")
+		require.True(t, ok, "FindLoose must match %s via ARP MAC", addr)
+		assert.Equal(t, "kid-phone", loose.Name)
+
+		setts := &filtering.Settings{}
+		s.ApplyClientFiltering("", addr, setts)
+		require.NotNil(t, setts.BlockedServices, addr)
+		assert.Equal(t, []string{"tiktok"}, setts.BlockedServices.IDs)
+		assert.Equal(t, "kid-phone", setts.ClientName)
+	}
+}
+
+func TestStorage_ApplyClientFiltering_Concurrent(t *testing.T) {
+	ctx := testutil.ContextWithTimeout(t, testTimeout)
+
+	var (
+		mu   sync.Mutex
+		ip4  = netip.MustParseAddr("192.168.1.77")
+		mac  = errors.Must(net.ParseMAC("02:11:22:33:44:55"))
+		list = []arpdb.Neighbor{{Name: "tablet", IP: ip4, MAC: mac}}
+	)
+
+	a := &testARPDB{
+		onRefresh: func(_ context.Context) (err error) { return nil },
+		onNeighbors: func() (ns []arpdb.Neighbor) {
+			mu.Lock()
+			defer mu.Unlock()
+
+			return slices.Clone(list)
+		},
+	}
+
+	s, err := client.NewStorage(ctx, &client.StorageConfig{
+		BaseLogger:             testLogger,
+		Logger:                 testLogger,
+		DHCP:                   client.EmptyDHCP{},
+		ARPDB:                  a,
+		ARPClientsUpdatePeriod: time.Hour,
+	})
+	require.NoError(t, err)
+
+	uid := client.MustNewUID()
+	err = s.Add(ctx, &client.Persistent{
+		Name:                  "tablet",
+		UID:                   uid,
+		MACs:                  []net.HardwareAddr{mac},
+		UseOwnBlockedServices: true,
+		BlockedServices: &filtering.BlockedServices{
+			IDs: []string{"youtube"},
+		},
+	})
+	require.NoError(t, err)
+
+	s.ReloadARP(ctx)
+
+	mapped := netip.MustParseAddr("::ffff:192.168.1.77")
+	wg := &sync.WaitGroup{}
+	for range 8 {
+		wg.Go(func() {
+			for range 100 {
+				setts := &filtering.Settings{}
+				s.ApplyClientFiltering("", mapped, setts)
+				_, _ = s.FindLoose(ip4, "")
+			}
+		})
+	}
+	wg.Go(func() {
+		for i := range 25 {
+			svc := "youtube"
+			if i%2 == 1 {
+				svc = "zalo"
+			}
+			_ = s.Update(ctx, "tablet", &client.Persistent{
+				Name:                  "tablet",
+				UID:                   uid,
+				MACs:                  []net.HardwareAddr{mac},
+				UseOwnBlockedServices: true,
+				BlockedServices: &filtering.BlockedServices{
+					IDs: []string{svc},
+				},
+			})
+			s.ReloadARP(ctx)
+		}
+	})
+
+	wg.Wait()
+}
+
+func TestStorage_UpdateDeviceInfo(t *testing.T) {
+	ctx := testutil.ContextWithTimeout(t, testTimeout)
+
+	ip := netip.MustParseAddr("192.168.1.88")
+	randMAC := errors.Must(net.ParseMAC("da:a1:19:12:34:56"))
+	realMAC := errors.Must(net.ParseMAC("00:11:32:aa:bb:cc"))
+
+	arpDB := &testARPDB{
+		onRefresh: func(_ context.Context) error { return nil },
+		onNeighbors: func() []arpdb.Neighbor {
+			// Simulate /proc/net/arp returning randomized MAC with empty hostname.
+			return []arpdb.Neighbor{{
+				IP:  ip,
+				MAC: randMAC,
+			}}
+		},
+	}
+
+	s, err := client.NewStorage(ctx, &client.StorageConfig{
+		BaseLogger:             testLogger,
+		Logger:                 testLogger,
+		DHCP:                   client.EmptyDHCP{},
+		ARPDB:                  arpDB,
+		ARPClientsUpdatePeriod: time.Hour,
+	})
+	require.NoError(t, err)
+
+	s.ReloadARP(ctx)
+
+	// Empty ARP hostname should not block mDNS enrichment, and randomized MAC
+	// should still resolve vendor/model/deviceType via UpdateDeviceInfo.
+	s.UpdateDeviceInfo(ctx, netip.MustParseAddr("::ffff:192.168.1.88"), client.DeviceInfo{
+		Host:       "iPhone của Quý",
+		Vendor:     "Apple",
+		Model:      "iPhone 15 Pro Max",
+		DeviceType: "phone",
+		Source:     client.SourceMDNS,
+	})
+
+	rc := s.ClientRuntime(ip)
+	require.NotNil(t, rc)
+
+	src, host := rc.Info()
+	assert.Equal(t, client.SourceMDNS, src)
+	assert.Equal(t, "iPhone của Quý", host)
+	assert.Equal(t, "Apple", rc.EffectiveVendor())
+	assert.Equal(t, "iPhone 15 Pro Max", rc.Model())
+	assert.Equal(t, "phone", rc.DeviceType())
+	assert.True(t, rc.IsRandomizedMAC())
+
+	// NetBIOS MAC enrichment should populate MAC when ARP didn't provide one.
+	ip2 := netip.MustParseAddr("192.168.1.89")
+	s.UpdateDeviceInfo(ctx, ip2, client.DeviceInfo{
+		Host:   "NAS-Synology",
+		MAC:    realMAC,
+		Source: client.SourceNetBIOS,
+	})
+	rc2 := s.ClientRuntime(ip2)
+	require.NotNil(t, rc2)
+	assert.Equal(t, realMAC, rc2.MAC())
+	assert.Equal(t, "Synology", rc2.EffectiveVendor())
+	assert.Equal(t, "nas", rc2.DeviceType())
 }

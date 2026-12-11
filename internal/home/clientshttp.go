@@ -47,6 +47,7 @@ type clientJSON struct {
 	Name       string `json:"name"`
 	MAC        string `json:"mac,omitempty"`
 	Vendor     string `json:"vendor,omitempty"`
+	Model      string `json:"model,omitempty"`
 	Source     string `json:"source,omitempty"`
 	DeviceType string `json:"device_type,omitempty"`
 
@@ -81,6 +82,7 @@ type runtimeClientJSON struct {
 	Source        client.Source `json:"source"`
 	MAC           string        `json:"mac,omitempty"`
 	Vendor        string        `json:"vendor,omitempty"`
+	Model         string        `json:"model,omitempty"`
 	DeviceType    string        `json:"device_type,omitempty"`
 	RandomizedMAC bool          `json:"randomized_mac,omitempty"`
 }
@@ -109,15 +111,23 @@ func (clients *clientsContainer) handleGetClients(w http.ResponseWriter, r *http
 	ctx := r.Context()
 	data := clientListJSON{}
 
+	clients.storage.ReloadARPIfStale(ctx, 15*time.Second)
+
 	clients.lock.Lock()
 	defer clients.lock.Unlock()
 
+	var persistentClients []*client.Persistent
 	clients.storage.RangeByName(func(c *client.Persistent) (cont bool) {
-		cj := clientToJSON(c)
-		data.Clients = append(data.Clients, cj)
+		persistentClients = append(persistentClients, c.ShallowClone())
 
 		return true
 	})
+
+	for _, c := range persistentClients {
+		cj := clientToJSON(c)
+		clients.enrichPersistentClientJSON(cj, c, netip.Addr{})
+		data.Clients = append(data.Clients, cj)
+	}
 
 	clients.storage.UpdateDHCP(ctx)
 
@@ -127,16 +137,16 @@ func (clients *clientsContainer) handleGetClients(w http.ResponseWriter, r *http
 		if hw := rc.MAC(); len(hw) > 0 {
 			mac = hw.String()
 		}
-		vendor := rc.Vendor()
 		cj := runtimeClientJSON{
 			WHOIS:         whoisOrEmpty(rc),
 			Name:          host,
 			Source:        src,
 			IP:            rc.Addr(),
 			MAC:           mac,
-			Vendor:        vendor,
+			Vendor:        rc.EffectiveVendor(),
+			Model:         rc.Model(),
 			RandomizedMAC: rc.IsRandomizedMAC(),
-			DeviceType:    client.InferDeviceType(host, vendor),
+			DeviceType:    rc.DeviceType(),
 		}
 
 		data.RuntimeClients = append(data.RuntimeClients, cj)
@@ -382,6 +392,18 @@ func (clients *clientsContainer) handleAddClient(w http.ResponseWriter, r *http.
 	}
 
 	clients.confModifier.Apply(ctx)
+	clients.clearDNSCache()
+}
+
+// clearDNSCache flushes global and per-client DNS caches so updated client
+// filtering and blocked-services rules take effect immediately.
+func (clients *clientsContainer) clearDNSCache() {
+	if globalContext.dnsServer != nil {
+		globalContext.dnsServer.ClearCache()
+	}
+	if clients.storage != nil {
+		clients.storage.ClearUpstreamCache()
+	}
 }
 
 // handleDelClient is the handler for POST /control/clients/delete HTTP API.
@@ -418,6 +440,7 @@ func (clients *clientsContainer) handleDelClient(w http.ResponseWriter, r *http.
 	}
 
 	clients.confModifier.Apply(ctx)
+	clients.clearDNSCache()
 }
 
 // updateJSON contains the name and data of the updated persistent client.
@@ -470,6 +493,7 @@ func (clients *clientsContainer) handleUpdateClient(w http.ResponseWriter, r *ht
 	}
 
 	clients.confModifier.Apply(ctx)
+	clients.clearDNSCache()
 }
 
 // handleFindClient is the handler for GET /control/clients/find HTTP API.
@@ -531,12 +555,30 @@ func (clients *clientsContainer) findClient(
 	}
 
 	cj.Source = "persistent"
+	clients.enrichPersistentClientJSON(cj, c, params.RemoteIP)
+
+	return cj
+}
+
+func (clients *clientsContainer) enrichPersistentClientJSON(
+	cj *clientJSON,
+	c *client.Persistent,
+	lookupIP netip.Addr,
+) {
+	var rtDevType string
 	if len(c.MACs) > 0 {
 		cj.MAC = c.MACs[0].String()
 		cj.Vendor, cj.RandomizedMAC = client.LookupMACVendor(c.MACs[0])
 	}
-	if params.RemoteIP.IsValid() {
-		if rc := clients.storage.ClientRuntime(params.RemoteIP); rc != nil {
+
+	rtIP := lookupIP
+	if !rtIP.IsValid() && len(c.IPs) > 0 {
+		rtIP = c.IPs[0]
+	}
+	if rtIP.IsValid() {
+		if rc := clients.storage.ClientRuntime(rtIP); rc != nil {
+			cj.Model = rc.Model()
+			rtDevType = rc.DeviceType()
 			if cj.MAC == "" {
 				if hw := rc.MAC(); len(hw) > 0 {
 					cj.MAC = hw.String()
@@ -544,14 +586,20 @@ func (clients *clientsContainer) findClient(
 					cj.RandomizedMAC = rc.IsRandomizedMAC()
 				}
 			}
-			if wi := rc.WHOIS(); wi != nil {
-				cj.WHOIS = wi
+			if cj.Vendor == "" {
+				cj.Vendor = rc.EffectiveVendor()
+			}
+			if lookupIP.IsValid() {
+				if wi := rc.WHOIS(); wi != nil {
+					cj.WHOIS = wi
+				}
 			}
 		}
 	}
-	cj.DeviceType = client.InferDeviceType(cj.Name, cj.Vendor)
-
-	return cj
+	if cj.Vendor == "" {
+		cj.Vendor = client.InferVendorFromName(cj.Name, cj.Model)
+	}
+	cj.DeviceType = client.InferDeviceTypeWithHints(cj.Name, cj.Vendor, cj.Model, rtDevType)
 }
 
 // searchQueryJSON is a request to the POST /control/clients/search HTTP API.
@@ -670,6 +718,7 @@ func (clients *clientsContainer) findRuntime(
 		host       string
 		mac        string
 		vendor     string
+		model      string
 		source     string
 		deviceType string
 		randMAC    bool
@@ -686,9 +735,10 @@ func (clients *clientsContainer) findRuntime(
 		if hw := rc.MAC(); len(hw) > 0 {
 			mac = hw.String()
 		}
-		vendor = rc.Vendor()
+		vendor = rc.EffectiveVendor()
+		model = rc.Model()
 		randMAC = rc.IsRandomizedMAC()
-		deviceType = client.InferDeviceType(host, vendor)
+		deviceType = rc.DeviceType()
 	}
 
 	// Check the DNS server's blocked IP list regardless of whether a runtime
@@ -710,6 +760,7 @@ func (clients *clientsContainer) findRuntime(
 		Name:           host,
 		MAC:            mac,
 		Vendor:         vendor,
+		Model:          model,
 		RandomizedMAC:  randMAC,
 		Source:         source,
 		DeviceType:     deviceType,

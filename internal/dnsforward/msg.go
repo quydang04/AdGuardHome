@@ -64,18 +64,29 @@ func (s *Server) genDNSFilterMessage(
 ) (resp *dns.Msg) {
 	req := dctx.Req
 	qName := strings.TrimSuffix(req.Question[0].Name, ".")
-	if res.Reason == filtering.FilteredBlockedService && filtering.IsBypassCanaryHost(qName) {
-		return s.NewMsgNXDOMAIN(req)
+	if res.Reason == filtering.FilteredBlockedService {
+		if filtering.IsBypassCanaryHost(qName) ||
+			(res.DNSRewriteResult != nil && res.DNSRewriteResult.RCode == dns.RcodeNameError) {
+			return s.NewMsgNXDOMAIN(req)
+		}
+
+		if res.DNSRewriteResult != nil && res.DNSRewriteResult.RCode == dns.RcodeRefused {
+			return s.makeResponseREFUSED(req)
+		}
 	}
 
 	qt := req.Question[0].Qtype
 	if qt != dns.TypeA && qt != dns.TypeAAAA && qt != dns.TypeHTTPS {
-		m, _, _ := s.dnsFilter.BlockingMode()
-		if m == filtering.BlockingModeNullIP {
+		switch m, _, _ := s.dnsFilter.BlockingMode(); m {
+		case filtering.BlockingModeNXDOMAIN:
+			return s.NewMsgNXDOMAIN(req)
+		case filtering.BlockingModeREFUSED:
+			return s.makeResponseREFUSED(req)
+		case filtering.BlockingModeNullIP:
 			return s.replyCompressed(req)
+		default:
+			return s.NewMsgNODATA(req)
 		}
-
-		return s.NewMsgNODATA(req)
 	}
 
 	switch res.Reason {
@@ -174,6 +185,8 @@ func (s *Server) makeResponseCustomIP(
 		return s.genARecord(req, bIPv4)
 	case dns.TypeAAAA:
 		return s.genAAAARecord(req, bIPv6)
+	case dns.TypeHTTPS:
+		return s.NewMsgNODATA(req)
 	default:
 		// Generally shouldn't happen, since the types are checked in
 		// genDNSFilterMessage.
@@ -323,6 +336,8 @@ func (s *Server) makeResponseNullIP(ctx context.Context, req *dns.Msg) (resp *dn
 		resp = s.genResponseWithIPs(ctx, req, []netip.Addr{netip.IPv4Unspecified()})
 	case dns.TypeAAAA:
 		resp = s.genResponseWithIPs(ctx, req, []netip.Addr{netip.IPv6Unspecified()})
+	case dns.TypeHTTPS:
+		resp = s.NewMsgNODATA(req)
 	default:
 		resp = s.replyCompressed(req)
 	}

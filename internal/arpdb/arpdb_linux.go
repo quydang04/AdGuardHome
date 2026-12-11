@@ -5,11 +5,13 @@ package arpdb
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 
@@ -19,13 +21,7 @@ import (
 	"github.com/AdguardTeam/golibs/stringutil"
 )
 
-func newARPDB(logger *slog.Logger, cmdCons executil.CommandConstructor) (arp *arpdbs) {
-	// Use the common storage among the implementations.
-	ns := &neighs{
-		mu: &sync.RWMutex{},
-		ns: make([]Neighbor, 0),
-	}
-
+func newARPDB(logger *slog.Logger, cmdCons executil.CommandConstructor) (arp Interface) {
 	var parseF parseNeighsFunc
 	if aghos.IsOpenWrt() {
 		parseF = parseArpAWrt
@@ -33,20 +29,48 @@ func newARPDB(logger *slog.Logger, cmdCons executil.CommandConstructor) (arp *ar
 		parseF = parseArpA
 	}
 
-	return newARPDBs(
-		// Try /proc/net/arp first.
-		&fsysARPDB{
-			ns:       ns,
-			fsys:     rootDirFS,
-			filename: "proc/net/arp",
+	return &mergingARPDB{
+		primary: []Interface{
+			// Optional Docker host proc mount (if mounted at /host/proc).
+			&fsysARPDB{
+				ns: &neighs{
+					mu: &sync.RWMutex{},
+					ns: make([]Neighbor, 0),
+				},
+				fsys:     rootDirFS,
+				filename: "host/proc/net/arp",
+			},
+			// Standard Linux IPv4 kernel ARP table.
+			&fsysARPDB{
+				ns: &neighs{
+					mu: &sync.RWMutex{},
+					ns: make([]Neighbor, 0),
+				},
+				fsys:     rootDirFS,
+				filename: "proc/net/arp",
+			},
+			// iproute2 neighbor table (includes IPv6 NDP neighbors).
+			&cmdARPDB{
+				logger:  logger,
+				cmdCons: cmdCons,
+				parse:   parseIPNeigh,
+				ns: &neighs{
+					mu: &sync.RWMutex{},
+					ns: make([]Neighbor, 0),
+				},
+				cmd:  "ip",
+				args: []string{"neigh"},
+			},
 		},
-		// Then, try "arp -a -n".
-		&cmdARPDB{
+		fallback: &cmdARPDB{
 			logger:  logger,
 			cmdCons: cmdCons,
 			parse:   parseF,
-			ns:      ns,
-			cmd:     "arp",
+			ns: &neighs{
+				mu: &sync.RWMutex{},
+				ns: make([]Neighbor, 0),
+			},
+			cmd: "arp",
 			// Use -n flag to avoid resolving the hostnames of the neighbors.
 			// By default ARP attempts to resolve the hostnames via DNS.  See
 			// man 8 arp.
@@ -54,16 +78,98 @@ func newARPDB(logger *slog.Logger, cmdCons executil.CommandConstructor) (arp *ar
 			// See also https://github.com/AdguardTeam/AdGuardHome/issues/3157.
 			args: []string{"-a", "-n"},
 		},
-		// Finally, try "ip neigh".
-		&cmdARPDB{
-			logger:  logger,
-			cmdCons: cmdCons,
-			parse:   parseIPNeigh,
-			ns:      ns,
-			cmd:     "ip",
-			args:    []string{"neigh"},
+		neighs: neighs{
+			mu: &sync.RWMutex{},
+			ns: make([]Neighbor, 0),
 		},
+	}
+}
+
+// mergingARPDB merges neighbor entries from multiple Linux ARP/NDP sources
+// (e.g. /host/proc/net/arp, /proc/net/arp, and `ip neigh`), falling back to
+// `arp -a -n` only if none of the primary sources succeed.
+type mergingARPDB struct {
+	primary  []Interface
+	fallback Interface
+	neighs
+}
+
+// type check
+var _ Interface = (*mergingARPDB)(nil)
+
+// Refresh implements the [Interface] interface for *mergingARPDB.
+func (m *mergingARPDB) Refresh(ctx context.Context) (err error) {
+	var (
+		errs         []error
+		succeeded    int
+		merged       = make([]Neighbor, 0)
+		idxByIP      = make(map[netip.Addr]int)
+		mergeEntries = func(src Interface) {
+			for _, raw := range src.Neighbors() {
+				ip := raw.IP.Unmap()
+				if !ip.IsValid() || ip.IsUnspecified() || len(raw.MAC) == 0 || isZeroMAC(raw.MAC) {
+					continue
+				}
+				if existingIdx, ok := idxByIP[ip]; ok {
+					cur := &merged[existingIdx]
+					if cur.Name == "" && raw.Name != "" {
+						cur.Name = raw.Name
+					}
+					if len(cur.MAC) == 0 && len(raw.MAC) > 0 {
+						cur.MAC = slices.Clone(raw.MAC)
+					}
+
+					continue
+				}
+
+				idxByIP[ip] = len(merged)
+				merged = append(merged, Neighbor{
+					Name: raw.Name,
+					IP:   ip,
+					MAC:  slices.Clone(raw.MAC),
+				})
+			}
+		}
 	)
+
+	for _, src := range m.primary {
+		if rErr := src.Refresh(ctx); rErr != nil {
+			if !errors.Is(rErr, fs.ErrNotExist) {
+				errs = append(errs, rErr)
+			}
+
+			continue
+		}
+
+		succeeded++
+		mergeEntries(src)
+	}
+
+	if succeeded == 0 && m.fallback != nil {
+		if rErr := m.fallback.Refresh(ctx); rErr != nil {
+			errs = append(errs, rErr)
+		} else {
+			succeeded++
+			mergeEntries(m.fallback)
+		}
+	}
+
+	if succeeded == 0 {
+		if len(errs) == 0 {
+			return nil
+		}
+
+		return fmt.Errorf("each arpdb failed: %w", errors.Join(errs...))
+	}
+
+	m.reset(merged)
+
+	return nil
+}
+
+// Neighbors implements the [Interface] interface for *mergingARPDB.
+func (m *mergingARPDB) Neighbors() (ns []Neighbor) {
+	return m.clone()
 }
 
 // fsysARPDB accesses the ARP cache file to update the database.
@@ -83,6 +189,7 @@ func (arp *fsysARPDB) Refresh(_ context.Context) (err error) {
 	if err != nil {
 		return fmt.Errorf("opening %q: %w", arp.filename, err)
 	}
+	defer func() { _ = f.Close() }()
 
 	sc := bufio.NewScanner(f)
 	// Skip the header.
@@ -170,6 +277,10 @@ func parseArpAWrt(logger *slog.Logger, sc *bufio.Scanner, lenHint int) (ns []Nei
 			continue
 		}
 
+		if isZeroMAC(n.MAC) {
+			continue
+		}
+
 		ns = append(ns, *n)
 	}
 
@@ -203,6 +314,10 @@ func parseArpA(logger *slog.Logger, sc *bufio.Scanner, lenHint int) (ns []Neighb
 			continue
 		}
 
+		if isZeroMAC(n.MAC) {
+			continue
+		}
+
 		ns = append(ns, *n)
 	}
 
@@ -219,14 +334,23 @@ func parseIPNeigh(logger *slog.Logger, sc *bufio.Scanner, lenHint int) (ns []Nei
 		ln := sc.Text()
 
 		fields := strings.Fields(ln)
-		if len(fields) < 5 {
+		if len(fields) < 4 {
 			continue
 		}
 
-		n, err := newNeighbor("", fields[0], fields[4])
+		llIdx := slices.Index(fields, "lladdr")
+		if llIdx == -1 || llIdx+1 >= len(fields) {
+			continue
+		}
+
+		n, err := newNeighbor("", fields[0], fields[llIdx+1])
 		if err != nil {
 			logger.Debug("parsing arp output", "line", ln, slogutil.KeyError, err)
 
+			continue
+		}
+
+		if isZeroMAC(n.MAC) {
 			continue
 		}
 

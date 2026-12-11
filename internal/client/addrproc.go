@@ -143,13 +143,17 @@ type DefaultAddrProc struct {
 	// private IP addresses.
 	enableLANDiscovery bool
 
-	// lanCache caches recent discoverLANHost results per IP to avoid repeated
+	// lanCache caches recent discoverLANDevice results per IP to avoid repeated
 	// network probes on burst DNS queries while allowing fast recovery.
 	lanCache sync.Map
+
+	// mdns passively collects LAN mDNS/DNS-SD device announcements when
+	// LAN discovery is enabled.
+	mdns *mdnsMonitor
 }
 
 type lanCacheEntry struct {
-	host      string
+	result    lanDiscoveryResult
 	expiresAt time.Time
 }
 
@@ -162,8 +166,6 @@ const (
 	// processing.  It must be greater than zero.
 	defaultCacheSize = 10_000
 
-	// defaultIPTTL is the Time to Live duration for IP addresses cached by
-	// rDNS and WHOIS.
 	// defaultIPTTL is the Time to Live duration for IP addresses cached by
 	// rDNS and WHOIS.
 	defaultIPTTL = 1 * time.Hour
@@ -203,6 +205,10 @@ func NewDefaultAddrProc(c *DefaultAddrProcConfig) (p *DefaultAddrProc) {
 			c.DialContext,
 			c.EnableGeoIP,
 		)
+	}
+
+	if c.EnableLANDiscovery {
+		p.mdns = newMDNSMonitor()
 	}
 
 	// TODO(s.chzhen):  Pass context.
@@ -290,6 +296,24 @@ func (p *DefaultAddrProc) process(ctx context.Context, catchPanics bool) {
 		host := p.processRDNS(ctx, ip)
 		info := p.processWHOIS(ctx, ip)
 
+		if p.enableLANDiscovery && ip.IsPrivate() {
+			lanRes := p.processLANDiscovery(ctx, ip)
+			if !lanRes.isEmpty() {
+				if devUpdater, ok := p.addrUpdater.(DeviceInfoUpdater); ok {
+					devUpdater.UpdateDeviceInfo(ctx, ip, DeviceInfo{
+						Host:       lanRes.Host,
+						MAC:        lanRes.MAC,
+						Vendor:     lanRes.Vendor,
+						Model:      lanRes.Model,
+						DeviceType: lanRes.DeviceType,
+						Source:     lanRes.Source,
+					})
+				} else if host == "" && lanRes.Host != "" {
+					host = lanRes.Host
+				}
+			}
+		}
+
 		p.addrUpdater.UpdateAddress(ctx, ip, host, info)
 	}
 
@@ -317,31 +341,82 @@ func (p *DefaultAddrProc) processRDNS(ctx context.Context, ip netip.Addr) (host 
 			host = ""
 		}
 		if host != "" {
-			return host
-		}
-	}
-
-	if p.enableLANDiscovery && ip.IsPrivate() {
-		now := time.Now()
-		if v, ok := p.lanCache.Load(ip); ok {
-			entry := v.(lanCacheEntry)
-			if now.Before(entry.expiresAt) {
-				return entry.host
+			if p.enableLANDiscovery && p.privateSubnets.Contains(ip) {
+				host = cleanHostname(host, ip)
+			}
+			if host != "" {
+				return host
 			}
 		}
-
-		host = discoverLANHost(ctx, ip)
-		ttl := 1 * time.Minute
-		if host != "" {
-			ttl = 5 * time.Minute
-		}
-		p.lanCache.Store(ip, lanCacheEntry{
-			host:      host,
-			expiresAt: now.Add(ttl),
-		})
 	}
 
-	return host
+	return ""
+}
+
+func (p *DefaultAddrProc) processLANDiscovery(ctx context.Context, ip netip.Addr) lanDiscoveryResult {
+	if !p.enableLANDiscovery || !ip.IsValid() || ip.IsLoopback() || !ip.IsPrivate() {
+		return lanDiscoveryResult{}
+	}
+
+	ip = ip.Unmap()
+	now := time.Now()
+	if v, ok := p.lanCache.Load(ip); ok {
+		entry := v.(lanCacheEntry)
+		if now.Before(entry.expiresAt) {
+			if (entry.result.Host == "" || entry.result.Model == "") && p.mdns != nil {
+				if passive, pOK := p.mdns.Lookup(ip); pOK && (passive.Host != "" || passive.Model != "") {
+					merged := mergePassiveLANResult(entry.result, passive, ip)
+					p.lanCache.Store(ip, lanCacheEntry{
+						result:    merged,
+						expiresAt: now.Add(5 * time.Minute),
+					})
+
+					return merged
+				}
+			}
+
+			return entry.result
+		}
+	}
+
+	res := discoverLANDevice(ctx, ip, p.mdns)
+	ttl := 45 * time.Second
+	if !res.isEmpty() {
+		ttl = 5 * time.Minute
+	}
+	p.lanCache.Store(ip, lanCacheEntry{
+		result:    res,
+		expiresAt: now.Add(ttl),
+	})
+
+	return res
+}
+
+func mergePassiveLANResult(cur, passive lanDiscoveryResult, ip netip.Addr) lanDiscoveryResult {
+	out := cur
+	if cleaned := cleanHostname(passive.Host, ip); cleaned != "" {
+		out.Host = cleaned
+		out.Source = SourceMDNS
+	}
+	if len(out.MAC) == 0 && len(passive.MAC) > 0 {
+		out.MAC = passive.MAC
+	}
+	if passive.Model != "" {
+		out.Model = passive.Model
+	}
+	if passive.Vendor != "" {
+		out.Vendor = passive.Vendor
+	}
+	if out.Vendor == "" {
+		out.Vendor = InferVendorFromName(out.Host, out.Model)
+	}
+	hint := out.DeviceType
+	if passive.DeviceType != "" {
+		hint = passive.DeviceType
+	}
+	out.DeviceType = InferDeviceTypeWithHints(out.Host, out.Vendor, out.Model, hint)
+
+	return out
 }
 
 // LookupWHOIS resolves WHOIS/GeoIP information for ip on demand (using cache
@@ -394,14 +469,20 @@ func (p *DefaultAddrProc) processWHOIS(ctx context.Context, ip netip.Addr) (info
 // Close implements the [AddressProcessor] interface for *DefaultAddrProc.
 func (p *DefaultAddrProc) Close() (err error) {
 	p.clientIPsMu.Lock()
-	defer p.clientIPsMu.Unlock()
-
 	if p.isClosed {
+		p.clientIPsMu.Unlock()
+
 		return ErrClosed
 	}
 
 	close(p.clientIPs)
 	p.isClosed = true
+	mdnsMon := p.mdns
+	p.clientIPsMu.Unlock()
+
+	if mdnsMon != nil {
+		_ = mdnsMon.Close()
+	}
 
 	return nil
 }

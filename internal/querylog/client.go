@@ -7,8 +7,14 @@ import "github.com/AdguardTeam/AdGuardHome/internal/whois"
 type Client struct {
 	WHOIS          *whois.Info `json:"whois,omitempty"`
 	Name           string      `json:"name"`
+	MAC            string      `json:"mac,omitempty"`
+	Vendor         string      `json:"vendor,omitempty"`
+	Model          string      `json:"model,omitempty"`
+	DeviceType     string      `json:"device_type,omitempty"`
+	Source         string      `json:"source,omitempty"`
 	DisallowedRule string      `json:"disallowed_rule"`
 	Disallowed     bool        `json:"disallowed"`
+	RandomizedMAC  bool        `json:"randomized_mac,omitempty"`
 	IgnoreQueryLog bool        `json:"-"`
 }
 

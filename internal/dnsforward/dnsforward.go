@@ -994,3 +994,10 @@ func (s *Server) IsBlockedClient(ip netip.Addr, clientID string) (blocked bool, 
 
 	return blocked, cmp.Or(rule, clientID)
 }
+
+// ClearCache clears the internal DNS proxy cache, if initialized.
+func (s *Server) ClearCache() {
+	if prx := s.proxy(); prx != nil {
+		prx.ClearCache()
+	}
+}

@@ -135,6 +135,21 @@ export const DeviceTypeIcon = ({ deviceType }: { deviceType?: string }) => {
                     <line x1="7" y1="17.5" x2="7.01" y2="17.5" />
                 </svg>
             );
+        case 'camera':
+            return (
+                <svg className="mobile-client-card__wifi-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                    <circle cx="12" cy="13" r="4" />
+                </svg>
+            );
+        case 'printer':
+            return (
+                <svg className="mobile-client-card__wifi-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <polyline points="6 9 6 2 18 2 18 9" />
+                    <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
+                    <rect x="6" y="14" width="12" height="8" />
+                </svg>
+            );
         case 'iot':
             return (
                 <svg className="mobile-client-card__wifi-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -152,18 +167,23 @@ export const getClientSubtitleText = (info: any): string => {
         return 'N/A';
     }
 
+    const name = String(info.name || '').trim();
+    const vendor = String(info.vendor || '').trim();
+    const model = String(info.model || '').trim();
+
     const parts: string[] = [];
-    if (info.name) {
-        parts.push(info.name);
+    if (name) {
+        parts.push(name);
     }
-    if (info.vendor) {
-        parts.push(info.vendor);
-    } else if (info.randomized_mac) {
+    if (vendor && vendor.toLowerCase() !== name.toLowerCase()) {
+        parts.push(vendor);
+    } else if (!vendor && info.randomized_mac) {
         parts.push('Private MAC');
     }
-    if (info.mac && !info.vendor) {
-        parts.push(info.mac);
-    } else if (info.mac && info.vendor && !info.name) {
+    if (model && !name.toLowerCase().includes(model.toLowerCase())) {
+        parts.push(model);
+    }
+    if (info.mac && (!vendor || !name)) {
         parts.push(info.mac);
     }
 

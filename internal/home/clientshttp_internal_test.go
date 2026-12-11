@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -540,4 +541,95 @@ func TestClientsContainer_HandleSearchClient(t *testing.T) {
 			assert.Equal(t, tc.wantRuntime, rc)
 		})
 	}
+}
+
+func TestClientsContainer_DeviceEnrichment(t *testing.T) {
+	ctx := testutil.ContextWithTimeout(t, testTimeout)
+	clients := newClientsContainer(t)
+	clients.clientChecker = &testBlockedClientChecker{
+		onIsBlockedClient: func(_ netip.Addr, _ string) (bool, string) {
+			return false, ""
+		},
+	}
+
+	// Add persistent client identified by IP whose MAC & mDNS model come from
+	// LAN discovery runtime records.
+	persIP := netip.MustParseAddr("192.168.1.50")
+	persClient := newPersistentClientWithIDs(t, "iPhone của Quý", []string{persIP.String()})
+	require.NoError(t, clients.storage.Add(ctx, persClient))
+	clients.UpdateDeviceInfo(ctx, persIP, client.DeviceInfo{
+		Host:       "iPhone của Quý",
+		MAC:        net.HardwareAddr{0x3C, 0x15, 0xC2, 0x11, 0x22, 0x33},
+		Vendor:     "Apple",
+		Model:      "iPhone 15 Pro Max",
+		DeviceType: "phone",
+		Source:     client.SourceMDNS,
+	})
+
+	// Add an auto-discovered LAN runtime client (e.g. Chromecast via mDNS).
+	rtIP := netip.MustParseAddr("192.168.1.80")
+	clients.UpdateDeviceInfo(ctx, rtIP, client.DeviceInfo{
+		Host:       "Living Room TV",
+		Vendor:     "Google",
+		Model:      "Chromecast",
+		DeviceType: "tv",
+		Source:     client.SourceMDNS,
+	})
+
+	rw := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/control/clients", nil)
+	clients.handleGetClients(rw, req)
+	require.Equal(t, http.StatusOK, rw.Code)
+
+	type wireRuntimeClient struct {
+		IP         netip.Addr `json:"ip"`
+		Name       string     `json:"name"`
+		Source     string     `json:"source"`
+		MAC        string     `json:"mac"`
+		Vendor     string     `json:"vendor"`
+		Model      string     `json:"model"`
+		DeviceType string     `json:"device_type"`
+	}
+	var listResp struct {
+		Clients        []*clientJSON       `json:"clients"`
+		RuntimeClients []wireRuntimeClient `json:"auto_clients"`
+	}
+	require.NoError(t, json.NewDecoder(rw.Body).Decode(&listResp))
+
+	require.Len(t, listResp.Clients, 1)
+	assert.Equal(t, "Apple", listResp.Clients[0].Vendor)
+	assert.Equal(t, "iPhone 15 Pro Max", listResp.Clients[0].Model)
+	assert.Equal(t, "3c:15:c2:11:22:33", listResp.Clients[0].MAC)
+	assert.Equal(t, "phone", listResp.Clients[0].DeviceType)
+
+	var foundRT *wireRuntimeClient
+	for i := range listResp.RuntimeClients {
+		if listResp.RuntimeClients[i].IP == rtIP {
+			foundRT = &listResp.RuntimeClients[i]
+
+			break
+		}
+	}
+	require.NotNil(t, foundRT)
+	assert.Equal(t, "Living Room TV", foundRT.Name)
+	assert.Equal(t, "Google", foundRT.Vendor)
+	assert.Equal(t, "Chromecast", foundRT.Model)
+	assert.Equal(t, "tv", foundRT.DeviceType)
+	assert.Equal(t, "mDNS", foundRT.Source)
+
+	qlPers, art := clients.clientOrArtificial(persIP, persIP.String())
+	assert.False(t, art)
+	assert.Equal(t, "iPhone của Quý", qlPers.Name)
+	assert.Equal(t, "Apple", qlPers.Vendor)
+	assert.Equal(t, "iPhone 15 Pro Max", qlPers.Model)
+	assert.Equal(t, "phone", qlPers.DeviceType)
+	assert.Equal(t, "persistent", qlPers.Source)
+
+	qlRT, art := clients.clientOrArtificial(rtIP, rtIP.String())
+	assert.False(t, art)
+	assert.Equal(t, "Living Room TV", qlRT.Name)
+	assert.Equal(t, "Google", qlRT.Vendor)
+	assert.Equal(t, "Chromecast", qlRT.Model)
+	assert.Equal(t, "tv", qlRT.DeviceType)
+	assert.Equal(t, "mDNS", qlRT.Source)
 }

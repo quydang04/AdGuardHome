@@ -120,13 +120,14 @@ func (s *Server) processInitial(
 		return resultCodeFinish
 	}
 
-	if (qt == dns.TypeA || qt == dns.TypeAAAA) && q.Name == mozillaFQDN {
+	if (qt == dns.TypeA || qt == dns.TypeAAAA || qt == dns.TypeHTTPS || qt == dns.TypeSVCB) &&
+		strings.EqualFold(q.Name, mozillaFQDN) {
 		pctx.Res = s.NewMsgNXDOMAIN(pctx.Req)
 
 		return resultCodeFinish
 	}
 
-	if q.Name == healthcheckFQDN {
+	if strings.EqualFold(q.Name, healthcheckFQDN) {
 		// Generate a NODATA negative response to make nslookup exit with 0.
 		pctx.Res = s.replyCompressed(pctx.Req)
 
@@ -183,7 +184,7 @@ func (s *Server) processDDRQuery(
 
 	pctx := dctx.proxyCtx
 	q := pctx.Req.Question[0]
-	if q.Name == ddrHostFQDN {
+	if strings.EqualFold(q.Name, ddrHostFQDN) {
 		pctx.Res = s.makeDDRResponse(pctx.Req)
 
 		return resultCodeFinish
@@ -560,7 +561,11 @@ func (s *Server) processFilteringAfterResponse(
 
 	switch res := dctx.result; res.Reason {
 	case filtering.NotFilteredAllowList:
-		return resultCodeSuccess
+		if dctx.protectionEnabled && dctx.responseFromUpstream && len(dctx.setts.ServicesRules) > 0 {
+			rc = s.filterBlockedServicesResponse(ctx, l, dctx)
+		} else {
+			rc = resultCodeSuccess
+		}
 	case
 		filtering.Rewritten,
 		filtering.RewrittenRule,
@@ -569,20 +574,44 @@ func (s *Server) processFilteringAfterResponse(
 		if dctx.origQuestion.Name == "" {
 			// origQuestion is set in case we get only CNAME without IP from
 			// rewrites table.
-			return resultCodeSuccess
+			rc = resultCodeSuccess
+		} else {
+			pctx := dctx.proxyCtx
+			pctx.Req.Question[0], pctx.Res.Question[0] = dctx.origQuestion, dctx.origQuestion
+
+			rr := s.genAnswerCNAME(pctx.Req, res.CanonName)
+			answer := append([]dns.RR{rr}, pctx.Res.Answer...)
+			pctx.Res.Answer = answer
+
+			rc = resultCodeSuccess
 		}
-
-		pctx := dctx.proxyCtx
-		pctx.Req.Question[0], pctx.Res.Question[0] = dctx.origQuestion, dctx.origQuestion
-
-		rr := s.genAnswerCNAME(pctx.Req, res.CanonName)
-		answer := append([]dns.RR{rr}, pctx.Res.Answer...)
-		pctx.Res.Answer = answer
-
-		return resultCodeSuccess
 	default:
-		return s.filterAfterResponse(ctx, l, dctx)
+		rc = s.filterAfterResponse(ctx, l, dctx)
 	}
+
+	if rc == resultCodeSuccess {
+		s.clampBlockedServiceResponseTTL(dctx)
+	}
+
+	return rc
+}
+
+// filterBlockedServicesResponse enforces active blocked-service rules against
+// upstream CNAME/SVCB/HTTPS/SRV/IP records even when the queried domain
+// matched a filter-list allowlist.  l and dctx must not be nil.
+func (s *Server) filterBlockedServicesResponse(
+	ctx context.Context,
+	l *slog.Logger,
+	dctx *dnsContext,
+) (res resultCode) {
+	err := s.filterDNSResponseWithMode(ctx, l, dctx, true)
+	if err != nil {
+		dctx.err = err
+
+		return resultCodeError
+	}
+
+	return resultCodeSuccess
 }
 
 // filterAfterResponse returns the result of filtering the response that wasn't

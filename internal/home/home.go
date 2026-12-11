@@ -506,6 +506,14 @@ func setupDNSFilteringConf(
 			ListType:     listType,
 		})
 	}
+	conf.OnBlockedServicesChanged = func() {
+		if globalContext.dnsServer != nil {
+			globalContext.dnsServer.ClearCache()
+		}
+		if globalContext.clients.storage != nil {
+			globalContext.clients.storage.ClearUpstreamCache()
+		}
+	}
 
 	cacheTime := time.Duration(conf.CacheTime) * time.Minute
 

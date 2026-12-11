@@ -89,10 +89,49 @@ const isPrivateOrLocalIP = (ip: string): boolean =>
     ip.startsWith('fd') ||
     ip.startsWith('fe80:');
 
+export const getClientDisplayName = (info: any): string => {
+    if (!info || typeof info !== 'object') {
+        return '';
+    }
+
+    const name = String(info.name || '').trim();
+    if (name) {
+        return name;
+    }
+
+    const vendor = String(info.vendor || '').trim();
+    const model = String(info.model || '').trim();
+    if (vendor && model) {
+        return model.toLowerCase().startsWith(vendor.toLowerCase()) ? model : `${vendor} ${model}`;
+    }
+    if (model) {
+        return model;
+    }
+    if (vendor) {
+        return vendor;
+    }
+
+    return info.randomized_mac ? 'Private MAC' : '';
+};
+
 export const getDeviceMetaBadge = (value: string, info: any) => {
-    const primaryLabel = info?.vendor || (info?.randomized_mac ? 'Private MAC' : '');
-    const macLabel = info?.mac || '';
-    const sourceLabel = info?.source && info.source !== 'persistent' ? info.source : '';
+    const displayName = getClientDisplayName(info);
+    const hasCustomName = Boolean(String(info?.name || '').trim());
+    const vendor = String(info?.vendor || '').trim();
+    const model = String(info?.model || '').trim();
+    const macLabel = String(info?.mac || '').trim();
+    const sourceLabel = info?.source && info.source !== 'persistent' ? String(info.source).trim() : '';
+
+    const showVendor =
+        vendor && (hasCustomName || !displayName || !displayName.toLowerCase().includes(vendor.toLowerCase()))
+            ? vendor
+            : '';
+    const showModel =
+        model && (!displayName || !displayName.toLowerCase().includes(model.toLowerCase()))
+            ? model
+            : '';
+    const privateMacLabel = !vendor && info?.randomized_mac && displayName !== 'Private MAC' ? 'Private MAC' : '';
+    const primaryLabel = [showVendor, showModel, privateMacLabel].filter(Boolean).join(' · ');
 
     const netTag =
         value === '127.0.0.1' || value === '::1'
@@ -112,7 +151,7 @@ export const getDeviceMetaBadge = (value: string, info: any) => {
         <span className="client-device-meta" title={titleParts.join(' · ')}>
             {netTag && <span className="client-net-pill">{netTag}</span>}
             {hasPrimaryOrMac || sourceLabel ? (
-                <span>
+                <span className="client-device-meta__text">
                     {primaryLabel}
                     {macLabel && (primaryLabel ? <span className="client-device-mac"> ({macLabel})</span> : macLabel)}
                     {sourceLabel && (
@@ -126,28 +165,21 @@ export const getDeviceMetaBadge = (value: string, info: any) => {
     );
 };
 
-export const getClientDisplayName = (info: any): string => {
-    if (!info || typeof info !== 'object') {
-        return '';
-    }
-    return info.name || info.vendor || (info.randomized_mac ? 'Private MAC' : '');
-};
-
-export const renderFormattedClientCell = (value: any, info: any, isDetailed = false, isLogs = false) => {
+export const renderFormattedClientCell = (value: any, info: any, isDetailed = false, _isLogs = false) => {
     let whoisContainer = null;
     let nameContainer = value;
     let deviceMeta = null;
-    const showDeviceIcon = isDetailed && !isLogs;
+    const showDeviceIcon = isDetailed;
 
     if (info) {
-        const { name, whois_info, vendor, randomized_mac } = info;
+        const { whois_info } = info;
         const whoisAvailable = whois_info && Object.keys(whois_info).length > 0;
         const cc = whois_info?.country_code;
-        const displayName = name || vendor || (randomized_mac ? 'Private MAC' : '');
+        const displayName = getClientDisplayName(info);
         const showInlineCc = Boolean(cc && (!isDetailed || !whoisAvailable));
 
         if (displayName) {
-            const nameValue = (
+            nameContainer = (
                 <div
                     className="logs__text logs__text--link logs__text--nowrap logs__text--client"
                     title={`${displayName} (${value})`}>
@@ -155,12 +187,6 @@ export const renderFormattedClientCell = (value: any, info: any, isDetailed = fa
                     {displayName}&nbsp;<small>{`(${value})`}</small>
                 </div>
             );
-
-            if (!isLogs) {
-                nameContainer = nameValue;
-            } else {
-                nameContainer = !whoisAvailable && isDetailed ? <small title={value}>{value}</small> : nameValue;
-            }
         } else if (showInlineCc) {
             nameContainer = (
                 <div className="logs__text logs__text--link logs__text--nowrap logs__text--client" title={value}>
@@ -190,7 +216,7 @@ export const renderFormattedClientCell = (value: any, info: any, isDetailed = fa
                     <DeviceTypeIcon deviceType={info?.device_type} />
                 </span>
             )}
-            <div className="logs__text logs__text--client mw-100">
+            <div className="logs__text logs__text--client client-cell-body mw-100">
                 <Link to={`logs?search="${encodeURIComponent(value)}"`}>{nameContainer}</Link>
                 {deviceMeta}
                 {whoisContainer}

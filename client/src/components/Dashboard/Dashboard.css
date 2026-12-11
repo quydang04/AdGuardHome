@@ -1358,6 +1358,11 @@
     color: #94a3b8;
 }
 
+.client-device-meta.text-truncate {
+    display: block;
+    max-width: 100%;
+}
+
 .client-device-mac {
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     font-size: 11px;
@@ -1385,10 +1390,25 @@
     color: #6ee7b7;
 }
 
+.client-net-pill--muted {
+    background: rgba(100, 116, 139, 0.14);
+    color: var(--scolor, #64748b);
+}
+
+[data-theme='dark'] .client-net-pill--muted {
+    background: rgba(148, 163, 184, 0.18);
+    color: #cbd5e1;
+}
+
 .client-cell-with-icon {
     display: flex;
     align-items: flex-start;
     gap: 8px;
+    min-width: 0;
+}
+
+.client-cell-with-icon > .logs__text {
+    flex: 1 1 auto;
     min-width: 0;
 }
 

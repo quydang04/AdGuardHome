@@ -40,6 +40,8 @@ import { toggleClientBlock } from '../../../actions/access';
 import { getBlockClientInfo, BUTTON_PREFIX } from './helpers';
 import { updateLogs } from '../../../actions/queryLogs';
 import { confirmDialog } from '../../ui/ConfirmModal';
+import { DeviceTypeIcon } from '../../Dashboard/MobileStatsList';
+import { getClientDisplayName } from '../../../helpers/renderFormattedClientCell';
 
 import '../Logs.css';
 import { RootState } from '../../../initialState';
@@ -75,6 +77,12 @@ interface RowProps {
         ecs?: string;
         client_info?: {
             name: string;
+            mac?: string;
+            vendor?: string;
+            model?: string;
+            device_type?: string;
+            source?: string;
+            randomized_mac?: boolean;
             whois: {
                 country?: string;
                 country_code?: string;
@@ -153,9 +161,15 @@ const Row = memo(
 
             const hasTracker = !!tracker;
 
-            const autoClient = autoClients.find((autoClient: any) => autoClient.name === client);
+            const autoClient = autoClients.find((ac: any) => ac.ip === client);
 
-            const source = autoClient?.source;
+            const source = client_info?.source || autoClient?.source;
+            const vendor = client_info?.vendor || autoClient?.vendor;
+            const model = client_info?.model || autoClient?.model;
+            const mac = client_info?.mac || autoClient?.mac;
+            const deviceType = client_info?.device_type || autoClient?.device_type;
+            const randomizedMac = Boolean(client_info?.randomized_mac ?? autoClient?.randomized_mac);
+            const resolvedName = client_info?.name || autoClient?.name || client_id;
 
             const formattedElapsedMs = formatElapsedMs(elapsedMs, t);
             const isFiltered = checkFiltered(reason);
@@ -284,7 +298,11 @@ const Row = memo(
                 response_code: status,
                 client_details: 'title',
                 ip_address: client,
-                name: client_info?.name || client_id,
+                name: resolvedName,
+                vendor_label: vendor,
+                device_model_label: model,
+                device_type_label: deviceType ? t(`device_type_${deviceType}`, deviceType) : undefined,
+                mac_address_label: mac ? (randomizedMac ? `${mac} (${t('private_mac_label')})` : mac) : undefined,
                 country: client_info?.whois?.country,
                 city: client_info?.whois?.city,
                 network: client_info?.whois?.orgname,
@@ -316,7 +334,26 @@ const Row = memo(
         const formattedElapsed = formatElapsedMs(rowProps.elapsedMs, t);
         const protocolLabel =
             SHORT_PROTOCOL_MAP[rowProps.client_proto] || t(SCHEME_TO_PROTOCOL_MAP[rowProps.client_proto]) || '';
-        const clientDisplay = rowProps.client_info?.name || rowProps.client_id || rowProps.client;
+
+        const mobileAutoClient = autoClients.find((ac: any) => ac.ip === rowProps.client);
+        const mergedClientInfo = {
+            ...(rowProps.client_info || {}),
+            name: rowProps.client_info?.name || mobileAutoClient?.name || rowProps.client_id || '',
+            vendor: rowProps.client_info?.vendor || mobileAutoClient?.vendor,
+            model: rowProps.client_info?.model || mobileAutoClient?.model,
+            device_type: rowProps.client_info?.device_type || mobileAutoClient?.device_type,
+            randomized_mac: rowProps.client_info?.randomized_mac ?? mobileAutoClient?.randomized_mac,
+        };
+        const clientPrimary = getClientDisplayName(mergedClientInfo) || rowProps.client_id || rowProps.client;
+        const clientVendorHint =
+            mergedClientInfo.vendor &&
+            clientPrimary.toLowerCase().indexOf(mergedClientInfo.vendor.toLowerCase()) === -1
+                ? mergedClientInfo.vendor
+                : '';
+        const clientDisplay =
+            clientPrimary !== rowProps.client
+                ? `${clientPrimary} (${clientVendorHint ? `${clientVendorHint} · ` : ''}${rowProps.client})`
+                : rowProps.client;
         const countryCode = rowProps.client_info?.whois?.country_code;
 
         let ruleOrElapsed = formattedElapsed;
@@ -370,8 +407,9 @@ const Row = memo(
                     </div>
 
                     <div className="logs-mobile-card__middle">
-                        <div className="logs-mobile-card__client" title={rowProps.client}>
+                        <div className="logs-mobile-card__client" title={clientDisplay}>
                             {countryCode && <span className="geo-cc-pill">{countryCode}</span>}
+                            <DeviceTypeIcon deviceType={mergedClientInfo.device_type} />
                             <span className="logs-mobile-card__client-text">{clientDisplay}</span>
                         </div>
 

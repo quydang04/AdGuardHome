@@ -38,8 +38,9 @@ import (
 
 // ServiceEntry - blocked service array element
 type ServiceEntry struct {
-	Name  string
-	Rules []*rules.NetworkRule
+	Name    string
+	Rules   []*rules.NetworkRule
+	matcher *serviceRuleMatcher
 }
 
 // Settings are custom filtering settings for a client.
@@ -119,6 +120,10 @@ type Config struct {
 	// ListUpdateNotifier is called after a filter or allowlist has been
 	// refreshed successfully.
 	ListUpdateNotifier func(ctx context.Context, ev ListUpdateEvent) `yaml:"-"`
+
+	// OnBlockedServicesChanged is called after global blocked services
+	// settings are updated so cached DNS responses can be flushed immediately.
+	OnBlockedServicesChanged func() `yaml:"-"`
 
 	// filtersMu protects filter lists.
 	filtersMu *sync.RWMutex
@@ -519,6 +524,16 @@ func (d *DNSFilter) CheckHostRules(host string, rrtype uint16, setts *Settings) 
 	return d.matchHost(host, rrtype, setts)
 }
 
+// CheckHostBlockedServices checks host strictly against active blocked services
+// rules in setts.
+func (d *DNSFilter) CheckHostBlockedServices(
+	host string,
+	rrtype uint16,
+	setts *Settings,
+) (Result, error) {
+	return d.matchBlockedServicesRules(host, rrtype, setts)
+}
+
 // CheckHost tries to match the host against blocked services, filtering rules,
 // then safebrowsing and parental control rules, if they are enabled.
 func (d *DNSFilter) CheckHost(
@@ -651,7 +666,7 @@ func (d *DNSFilter) handleRewriteLoop(
 // valid hostChecker function.
 func (d *DNSFilter) matchBlockedServicesRules(
 	host string,
-	_ uint16,
+	qtype uint16,
 	setts *Settings,
 ) (res Result, err error) {
 	if !setts.ProtectionEnabled {
@@ -663,33 +678,53 @@ func (d *DNSFilter) matchBlockedServicesRules(
 		return Result{}, nil
 	}
 
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	if host == "" {
+		return Result{}, nil
+	}
+
 	req := rules.NewRequestForHostname(host)
+	req.DNSType = qtype
+
 	for _, s := range svcs {
-		for _, rule := range s.Rules {
-			if rule.Match(req) {
-				res.Reason = FilteredBlockedService
-				res.IsFiltered = true
-				res.ServiceName = s.Name
+		var matchedRule *rules.NetworkRule
+		if s.matcher != nil {
+			matchedRule = s.matcher.match(host, req)
+		} else {
+			for _, rule := range s.Rules {
+				if rule.Match(req) {
+					matchedRule = rule
 
-				ruleText := rule.Text()
-				res.Rules = []*ResultRule{{
-					// #nosec G115 -- The overflow is required for backwards
-					// compatibility.
-					FilterListID: rulelist.APIID(rule.GetFilterListID()),
-					Text:         ruleText,
-				}}
-
-				d.logger.DebugContext(
-					context.TODO(),
-					"blocked services matched rule",
-					"rule", ruleText,
-					"host", host,
-					"service", s.Name,
-				)
-
-				return res, nil
+					break
+				}
 			}
 		}
+
+		if matchedRule == nil {
+			continue
+		}
+
+		res.Reason = FilteredBlockedService
+		res.IsFiltered = true
+		res.ServiceName = s.Name
+
+		ruleText := matchedRule.Text()
+		res.Rules = []*ResultRule{NewResultRule(matchedRule)}
+		if matchedRule.DNSRewrite != nil && matchedRule.DNSRewrite.RCode != dns.RcodeSuccess {
+			res.DNSRewriteResult = &DNSRewriteResult{
+				RCode: matchedRule.DNSRewrite.RCode,
+			}
+		}
+
+		d.logger.DebugContext(
+			context.TODO(),
+			"blocked services matched rule",
+			"rule", ruleText,
+			"host", host,
+			"service", s.Name,
+		)
+
+		return res, nil
 	}
 
 	return res, nil

@@ -34,10 +34,18 @@ func (d *DNSFilter) resetMissingFilterTimestamps(list []FilterYAML) {
 // configuration file.
 func (d *DNSFilter) ApplyImported(ctx context.Context, src *Config) {
 	blockedServices := src.BlockedServices
-	if blockedServices != nil && blockedServices.Schedule == nil {
+	if blockedServices != nil && (blockedServices.Schedule == nil || blockedServices.IDs == nil) {
+		sched := blockedServices.Schedule
+		if sched == nil {
+			sched = schedule.EmptyWeekly()
+		}
+		ids := slices.Clone(blockedServices.IDs)
+		if ids == nil {
+			ids = []string{}
+		}
 		blockedServices = &BlockedServices{
-			Schedule: schedule.EmptyWeekly(),
-			IDs:      slices.Clone(blockedServices.IDs),
+			Schedule: sched,
+			IDs:      ids,
 		}
 	}
 
@@ -103,6 +111,10 @@ func (d *DNSFilter) ApplyImported(ctx context.Context, src *Config) {
 	d.conf.filtersMu.Unlock()
 
 	d.EnableFilters(true)
+
+	if cb := d.conf.OnBlockedServicesChanged; cb != nil {
+		cb()
+	}
 
 	// Download any enabled filter lists whose cache files are not yet on disk.
 	go d.tryRefreshFilters(true, true, false)

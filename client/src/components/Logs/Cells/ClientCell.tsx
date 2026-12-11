@@ -4,7 +4,7 @@ import { nanoid } from 'nanoid';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 
-import { Link, useHistory } from 'react-router-dom';
+import { useHistory } from 'react-router-dom';
 
 import { checkFiltered, getBlockingClientName } from '../../../helpers/helpers';
 import { BLOCK_ACTIONS } from '../../../helpers/constants';
@@ -26,6 +26,12 @@ interface ClientCellProps {
     client_id?: string;
     client_info?: {
         name: string;
+        mac?: string;
+        vendor?: string;
+        model?: string;
+        device_type?: string;
+        source?: string;
+        randomized_mac?: boolean;
         whois: {
             country?: string;
             city?: string;
@@ -50,16 +56,26 @@ const ClientCell = ({ client, client_id, client_info, domain, reason }: ClientCe
     const allowedClients = useSelector((state: RootState) => state.access.allowed_clients, shallowEqual);
     const [isOptionsOpened, setOptionsOpened] = useState(false);
 
-    const autoClient = autoClients.find((autoClient: any) => autoClient.name === client);
+    const autoClient = autoClients.find((ac: any) => ac.ip === client);
 
     const clients = useSelector((state: RootState) => state.dashboard.clients);
-    const source = autoClient?.source;
-    const whoisAvailable = Boolean(client_info?.whois && Object.keys(client_info.whois).length > 0);
-    const clientName = client_info?.name || client_id;
-    const clientInfo = client_info && {
-        ...client_info,
+    const source = client_info?.source || autoClient?.source;
+    const vendor = client_info?.vendor || autoClient?.vendor;
+    const model = client_info?.model || autoClient?.model;
+    const mac = client_info?.mac || autoClient?.mac;
+    const deviceType = client_info?.device_type || autoClient?.device_type;
+    const randomizedMac = Boolean(client_info?.randomized_mac ?? autoClient?.randomized_mac);
+    const clientName = client_info?.name || autoClient?.name || client_id;
+    const clientInfo = {
+        ...(client_info || {}),
         whois_info: client_info?.whois,
-        name: clientName,
+        name: clientName || '',
+        vendor,
+        model,
+        mac,
+        device_type: deviceType,
+        source,
+        randomized_mac: randomizedMac,
     };
 
     const id = nanoid();
@@ -67,6 +83,10 @@ const ClientCell = ({ client, client_id, client_info, domain, reason }: ClientCe
     const data = {
         address: client,
         name: clientName,
+        vendor_label: vendor,
+        device_model_label: model,
+        device_type_label: deviceType ? t(`device_type_${deviceType}`, deviceType) : undefined,
+        mac_address_label: mac ? (randomizedMac ? `${mac} (${t('private_mac_label')})` : mac) : undefined,
         country: client_info?.whois?.country,
         city: client_info?.whois?.city,
         network: client_info?.whois?.orgname,
@@ -79,9 +99,7 @@ const ClientCell = ({ client, client_id, client_info, domain, reason }: ClientCe
 
     const clientIds = clients.map((c: any) => c.ids).flat();
 
-    const nameClass = classNames('w-90 o-hidden d-flex flex-column', {
-        'white-space--nowrap': isDetailed,
-    });
+    const nameClass = 'logs__client-wrap o-hidden d-flex flex-column';
 
     const hintClass = 'icons icon--20 logs__question icon--lightgray';
 
@@ -224,14 +242,6 @@ const ClientCell = ({ client, client_id, client_info, domain, reason }: ClientCe
                 <div data-tip={true} data-for={id}>
                     {renderFormattedClientCell(client, clientInfo, isDetailed, true)}
                 </div>
-                {isDetailed && clientName && !whoisAvailable && (
-                    <Link
-                        className="detailed-info logs__text logs__text--link logs__text--client"
-                        to={`logs?search="${encodeURIComponent(clientName)}"`}
-                        title={clientName}>
-                        {clientName}
-                    </Link>
-                )}
             </div>
             {renderBlockingButton(isFiltered, domain)}
         </div>

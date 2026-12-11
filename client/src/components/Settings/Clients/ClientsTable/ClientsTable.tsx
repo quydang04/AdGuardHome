@@ -23,6 +23,7 @@ import LogsSearchLink from '../../../ui/LogsSearchLink';
 import { confirmDialog } from '../../../ui/ConfirmModal';
 
 import Modal from '../Modal';
+import { DeviceTypeIcon } from '../../../Dashboard/MobileStatsList';
 import { LocalStorageHelper, LOCAL_STORAGE_KEYS } from '../../../../helpers/localStorageHelper';
 import { Client, NormalizedTopClients, RootState } from '../../../../initialState';
 
@@ -210,8 +211,36 @@ const ClientsTable = ({
         {
             Header: t('table_name'),
             accessor: 'name',
-            minWidth: 150,
-            Cell: CellWrap,
+            minWidth: 180,
+            Cell: (row: any) => {
+                const { value, original } = row;
+                const vendor = original?.vendor;
+                const model = original?.model;
+                const mac = original?.mac;
+                const devType = original?.device_type;
+                const privMac = !vendor && original?.randomized_mac ? t('private_mac_label') : '';
+                const metaParts = [vendor, model, privMac, mac].filter(Boolean);
+
+                return (
+                    <div className="logs__row o-hidden">
+                        <div className="client-cell-with-icon align-items-center mw-100">
+                            <span className="client-cell-icon mt-0">
+                                <DeviceTypeIcon deviceType={devType} />
+                            </span>
+                            <div className="logs__text mw-100">
+                                <div className="text-truncate" title={value || '–'}>
+                                    {value || '–'}
+                                </div>
+                                {metaParts.length > 0 && (
+                                    <div className="client-device-meta text-truncate" title={metaParts.join(' · ')}>
+                                        {metaParts.join(' · ')}
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                );
+            },
         },
         {
             Header: t('settings'),

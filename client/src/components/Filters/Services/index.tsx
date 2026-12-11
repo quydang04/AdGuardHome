@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useDispatch, useSelector } from 'react-redux';
@@ -61,7 +61,10 @@ const Services = () => {
         );
     };
 
-    const initialValues = getInitialDataForServices(services.list.ids);
+    const initialValues = useMemo(
+        () => getInitialDataForServices(services.list.ids ?? (services.processing ? undefined : [])),
+        [services.list.ids, services.processing],
+    );
 
     if (!initialValues) {
         return null;

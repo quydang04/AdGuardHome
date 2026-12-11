@@ -1,465 +1,78 @@
 package client
 
 import (
+	"bufio"
+	"bytes"
+	"compress/gzip"
+	_ "embed"
+	"encoding/hex"
 	"net"
+	"strconv"
 	"strings"
+	"sync"
 )
 
-// ouiVendors maps IEEE OUI 24-bit uppercase colon-separated prefixes to
-// recognizable consumer, enterprise, networking, and IoT hardware vendors.
-var ouiVendors = map[string]string{
-	// Apple
-	"00:03:93": "Apple",
-	"00:0A:95": "Apple",
-	"00:11:24": "Apple",
-	"00:14:51": "Apple",
-	"00:16:CB": "Apple",
-	"00:17:F2": "Apple",
-	"00:19:E3": "Apple",
-	"00:1B:63": "Apple",
-	"00:1E:C2": "Apple",
-	"00:21:E9": "Apple",
-	"00:23:12": "Apple",
-	"00:23:32": "Apple",
-	"00:23:DF": "Apple",
-	"00:25:00": "Apple",
-	"00:25:BC": "Apple",
-	"00:26:08": "Apple",
-	"00:26:B0": "Apple",
-	"04:0C:CE": "Apple",
-	"04:15:52": "Apple",
-	"08:70:45": "Apple",
-	"10:DD:B1": "Apple",
-	"14:10:9F": "Apple",
-	"18:E7:F4": "Apple",
-	"20:C9:D0": "Apple",
-	"24:A0:74": "Apple",
-	"28:CF:DA": "Apple",
-	"28:E0:2C": "Apple",
-	"34:36:3B": "Apple",
-	"38:C9:86": "Apple",
-	"3C:15:C2": "Apple",
-	"40:6C:8F": "Apple",
-	"44:D8:84": "Apple",
-	"48:60:BC": "Apple",
-	"4C:57:CA": "Apple",
-	"50:EA:D6": "Apple",
-	"54:26:96": "Apple",
-	"58:55:CA": "Apple",
-	"5C:96:9D": "Apple",
-	"60:03:08": "Apple",
-	"60:F8:1D": "Apple",
-	"64:B9:E8": "Apple",
-	"68:5B:35": "Apple",
-	"6C:40:08": "Apple",
-	"70:56:81": "Apple",
-	"70:CD:60": "Apple",
-	"74:E2:F5": "Apple",
-	"78:31:C1": "Apple",
-	"7C:D1:C3": "Apple",
-	"80:E6:50": "Apple",
-	"84:38:35": "Apple",
-	"88:66:5A": "Apple",
-	"8C:85:90": "Apple",
-	"90:72:40": "Apple",
-	"94:E9:6A": "Apple",
-	"98:01:A7": "Apple",
-	"9C:20:7B": "Apple",
-	"A4:5E:60": "Apple",
-	"A8:20:66": "Apple",
-	"AC:87:A3": "Apple",
-	"B0:34:95": "Apple",
-	"B8:09:8A": "Apple",
-	"B8:E8:56": "Apple",
-	"BC:52:B7": "Apple",
-	"C0:CE:CD": "Apple",
-	"C4:2C:03": "Apple",
-	"C8:2A:14": "Apple",
-	"CC:08:8D": "Apple",
-	"D0:03:4B": "Apple",
-	"D4:9A:20": "Apple",
-	"D8:96:95": "Apple",
-	"DC:2B:2A": "Apple",
-	"E0:AC:CB": "Apple",
-	"E4:CE:8F": "Apple",
-	"E8:80:2E": "Apple",
-	"EC:35:86": "Apple",
-	"F0:18:98": "Apple",
-	"F0:DB:E2": "Apple",
-	"F4:5C:89": "Apple",
-	"F8:1E:DF": "Apple",
-	"FC:25:3F": "Apple",
+//go:embed oui_data.gz
+var embeddedOUIData []byte
 
-	// Samsung
-	"00:07:AB": "Samsung",
-	"00:12:FB": "Samsung",
-	"00:15:99": "Samsung",
-	"00:16:32": "Samsung",
-	"00:1D:25": "Samsung",
-	"00:21:19": "Samsung",
-	"00:24:54": "Samsung",
-	"08:D4:2B": "Samsung",
-	"10:1D:C0": "Samsung",
-	"18:3A:2D": "Samsung",
-	"20:64:32": "Samsung",
-	"24:4B:81": "Samsung",
-	"30:CD:A7": "Samsung",
-	"34:23:BA": "Samsung",
-	"38:AA:3C": "Samsung",
-	"40:0E:85": "Samsung",
-	"48:44:F7": "Samsung",
-	"50:01:BB": "Samsung",
-	"54:88:0E": "Samsung",
-	"5C:0A:5B": "Samsung",
-	"60:6B:BD": "Samsung",
-	"68:EB:AE": "Samsung",
-	"78:47:1D": "Samsung",
-	"84:25:DB": "Samsung",
-	"88:32:9B": "Samsung",
-	"90:18:7C": "Samsung",
-	"94:35:0A": "Samsung",
-	"A0:82:1F": "Samsung",
-	"AC:5F:3E": "Samsung",
-	"B4:79:A7": "Samsung",
-	"BC:44:86": "Samsung",
-	"C4:73:1E": "Samsung",
-	"CC:07:AB": "Samsung",
-	"D0:22:BE": "Samsung",
-	"D8:90:E8": "Samsung",
-	"E4:7C:F9": "Samsung",
-	"EC:1F:72": "Samsung",
-	"F0:25:B7": "Samsung",
-	"F4:7B:5E": "Samsung",
+var (
+	ouiLoadOnce    sync.Once
+	ieeeOUIVendors map[[3]byte]string
+)
 
-	// Xiaomi / Redmi / POCO
-	"04:CF:8C": "Xiaomi",
-	"0C:1D:AF": "Xiaomi",
-	"10:2A:B3": "Xiaomi",
-	"14:F6:5A": "Xiaomi",
-	"18:59:36": "Xiaomi",
-	"20:82:C0": "Xiaomi",
-	"28:6C:07": "Xiaomi",
-	"34:80:B3": "Xiaomi",
-	"38:A4:ED": "Xiaomi",
-	"44:23:7C": "Xiaomi",
-	"50:64:2B": "Xiaomi",
-	"58:44:98": "Xiaomi",
-	"64:09:80": "Xiaomi",
-	"64:B4:73": "Xiaomi",
-	"68:DF:DD": "Xiaomi",
-	"74:23:44": "Xiaomi",
-	"78:11:DC": "Xiaomi",
-	"7C:1D:D9": "Xiaomi",
-	"8C:BE:BE": "Xiaomi",
-	"98:FA:E3": "Xiaomi",
-	"A4:77:33": "Google",
-	"AC:F7:F3": "Xiaomi",
-	"B0:E2:35": "Xiaomi",
-	"C4:0B:CB": "Xiaomi",
-	"D4:97:0B": "Xiaomi",
-	"E4:46:DA": "Xiaomi",
-	"F0:B4:29": "Xiaomi",
-	"F8:A4:5F": "Xiaomi",
+// ouiOverrides holds deterministic vendor prefixes for virtual NICs,
+// containers, and well-known locally-administered virtual MAC ranges so
+// Docker, VMs, and hypervisors are identified explicitly rather than treated as
+// anonymous randomized client MACs.
+var ouiOverrides = map[[3]byte]string{
+	{0x02, 0x42, 0xAC}: "Docker",
+	{0x00, 0x0C, 0x29}: "VMware",
+	{0x00, 0x1C, 0x14}: "VMware",
+	{0x00, 0x50, 0x56}: "VMware",
+	{0x00, 0x05, 0x69}: "VMware",
+	{0x08, 0x00, 0x27}: "VirtualBox",
+	{0x0A, 0x00, 0x27}: "VirtualBox",
+	{0x52, 0x54, 0x00}: "QEMU/KVM",
+	{0x00, 0x15, 0x5D}: "Hyper-V",
+	{0x00, 0x16, 0x3E}: "Xen",
+	{0x00, 0x1C, 0x42}: "Parallels",
+	{0xBC, 0x24, 0x11}: "Proxmox",
+}
 
-	// Oppo / OnePlus / Realme / Vivo
-	"1C:77:F6": "Oppo",
-	"2C:5B:B8": "Oppo",
-	"38:29:5A": "Oppo",
-	"64:9E:F3": "Oppo",
-	"88:07:4B": "Oppo",
-	"94:D0:29": "Oppo",
-	"A4:3D:78": "Oppo",
-	"AC:B5:7D": "Oppo",
-	"C0:9F:05": "Oppo",
-	"E8:91:20": "Oppo",
-	"1C:5A:6B": "OnePlus",
-	"64:A2:F9": "OnePlus",
-	"94:65:2D": "OnePlus",
-	"A0:91:69": "OnePlus",
-	"C0:EE:FB": "OnePlus",
-	"14:3E:60": "Vivo",
-	"20:5D:47": "Vivo",
-	"4C:1A:3A": "Vivo",
-	"74:9E:AF": "Vivo",
-	"9C:65:B0": "Vivo",
-	"C4:7D:4F": "Vivo",
+func loadIEEEOUI() map[[3]byte]string {
+	ouiLoadOnce.Do(func() {
+		m := make(map[[3]byte]string, 42000)
+		gz, err := gzip.NewReader(bytes.NewReader(embeddedOUIData))
+		if err != nil {
+			ieeeOUIVendors = m
 
-	// Huawei / Honor / ZTE
-	"00:1E:10": "Huawei",
-	"00:25:9E": "Huawei",
-	"00:46:4B": "Huawei",
-	"04:BD:70": "Huawei",
-	"0C:37:DC": "Huawei",
-	"10:47:80": "Huawei",
-	"18:C5:8A": "Huawei",
-	"20:A6:80": "Huawei",
-	"24:69:A5": "Huawei",
-	"34:6B:D3": "Huawei",
-	"48:46:FB": "Huawei",
-	"54:89:98": "Huawei",
-	"70:72:3C": "Huawei",
-	"88:28:B3": "Huawei",
-	"AC:85:3D": "Huawei",
-	"D4:6A:A8": "Huawei",
-	"E0:24:7F": "Huawei",
-	"F4:55:9C": "Huawei",
-	"00:19:C6": "ZTE",
-	"00:22:93": "ZTE",
-	"2C:95:7F": "ZTE",
-	"34:4B:50": "ZTE",
-	"54:22:F8": "ZTE",
-	"70:9F:2D": "ZTE",
-	"98:F5:37": "ZTE",
-	"CC:1A:FA": "ZTE",
-	"D4:72:26": "ZTE",
+			return
+		}
+		defer gz.Close()
 
-	// Google
-	"00:1A:11": "Google",
-	"1C:F2:9A": "Google",
-	"3C:5A:B4": "Google",
-	"54:60:09": "Google",
-	"6C:AD:F8": "Google",
-	"94:EB:2C": "Google",
-	"D8:6C:63": "Google",
-	"F4:F5:D8": "Google",
-	"F4:F5:E8": "Google",
+		sc := bufio.NewScanner(gz)
+		for sc.Scan() {
+			line := sc.Text()
+			tab := strings.IndexByte(line, '\t')
+			if tab != 6 {
+				continue
+			}
 
-	// Sony / LG / Nintendo / Microsoft
-	"00:01:4A": "Sony",
-	"00:13:A9": "Sony",
-	"00:1D:BA": "Sony",
-	"00:24:BE": "Sony",
-	"30:17:C8": "Sony",
-	"54:42:49": "Sony",
-	"78:C8:81": "Sony",
-	"B4:52:7E": "Sony",
-	"00:1C:62": "LG",
-	"00:1E:75": "LG",
-	"10:68:3F": "LG",
-	"20:3D:BD": "LG",
-	"34:FC:EF": "LG",
-	"64:BC:0C": "LG",
-	"78:5D:C8": "LG",
-	"A8:23:FE": "LG",
-	"C4:36:6C": "LG",
-	"00:09:BF": "Nintendo",
-	"00:17:AB": "Nintendo",
-	"00:1B:EA": "Nintendo",
-	"00:22:AA": "Nintendo",
-	"34:AF:2C": "Nintendo",
-	"40:F4:07": "Nintendo",
-	"58:BD:A3": "Nintendo",
-	"7C:BB:8A": "Nintendo",
-	"98:B6:E9": "Nintendo",
-	"B8:AE:6E": "Nintendo",
-	"E8:4E:CE": "Nintendo",
-	"00:0D:3A": "Microsoft",
-	"00:12:5A": "Microsoft",
-	"00:15:5D": "Hyper-V",
-	"00:50:F2": "Microsoft",
-	"28:18:78": "Microsoft",
-	"30:59:B7": "Microsoft",
-	"50:1A:C5": "Microsoft",
-	"60:45:BD": "Microsoft",
-	"7C:1E:52": "Microsoft",
-	"98:5F:D3": "Microsoft",
-	"C8:3F:26": "Microsoft",
+			var raw [3]byte
+			if _, decErr := hex.Decode(raw[:], []byte(line[:6])); decErr != nil {
+				continue
+			}
 
-	// Amazon / Roku
-	"00:FC:8B": "Amazon",
-	"18:74:2E": "Amazon",
-	"34:D2:70": "Amazon",
-	"40:B4:CD": "Amazon",
-	"44:65:0D": "Amazon",
-	"50:DC:E7": "Amazon",
-	"68:37:E9": "Amazon",
-	"74:C2:46": "Amazon",
-	"84:D6:D0": "Amazon",
-	"A0:02:DC": "Amazon",
-	"B4:7C:9C": "Amazon",
-	"F0:27:2D": "Amazon",
-	"F0:81:73": "Amazon",
-	"00:0D:4B": "Roku",
-	"08:05:81": "Roku",
-	"B0:A7:37": "Roku",
-	"B8:3E:59": "Roku",
-	"CC:6D:A0": "Roku",
-	"D8:31:34": "Roku",
+			vendor := strings.TrimSpace(line[tab+1:])
+			if vendor != "" {
+				m[raw] = vendor
+			}
+		}
 
-	// PC / Server / NIC vendors
-	"00:1B:21": "Intel",
-	"00:1E:64": "Intel",
-	"00:21:6A": "Intel",
-	"00:24:D7": "Intel",
-	"08:D4:0C": "Intel",
-	"14:AB:C5": "Intel",
-	"18:3D:A2": "Intel",
-	"24:77:03": "Intel",
-	"34:13:E8": "Intel",
-	"3C:A9:F4": "Intel",
-	"48:51:B7": "Intel",
-	"5C:51:4F": "Intel",
-	"68:05:CA": "Intel",
-	"7C:7A:91": "Intel",
-	"80:86:F2": "Intel",
-	"8C:EC:4B": "Dell",
-	"94:65:9C": "Intel",
-	"A4:34:D9": "Intel",
-	"B4:B6:76": "Intel",
-	"D4:3D:7E": "MSI",
-	"E4:B3:18": "Intel",
-	"F4:06:69": "Intel",
-	"00:E0:4C": "Realtek",
-	"52:54:00": "QEMU/KVM",
-	"00:0C:29": "VMware",
-	"00:50:56": "VMware",
-	"08:00:27": "VirtualBox",
-	"00:14:22": "Dell",
-	"00:21:9B": "Dell",
-	"18:03:73": "Dell",
-	"24:6E:96": "Dell",
-	"54:9F:35": "Dell",
-	"F8:BC:12": "Dell",
-	"00:1E:68": "HP",
-	"00:23:7D": "HP",
-	"10:60:4B": "HP",
-	"2C:27:D7": "HP",
-	"3C:D9:2B": "HP",
-	"6C:C2:17": "HP",
-	"94:57:A5": "HP",
-	"00:06:1B": "Lenovo",
-	"00:21:86": "Lenovo",
-	"28:D2:44": "Lenovo",
-	"54:EE:75": "Lenovo",
-	"60:D9:C7": "Lenovo",
-	"98:FA:9B": "Lenovo",
-	"C8:5B:76": "Lenovo",
-	"E8:6A:64": "Lenovo",
+		ieeeOUIVendors = m
+	})
 
-	// Routers / Networking / NAS / IoT
-	"00:1D:0F": "TP-Link",
-	"14:CC:20": "TP-Link",
-	"18:A6:F7": "TP-Link",
-	"30:B5:C2": "TP-Link",
-	"50:C7:BF": "TP-Link",
-	"60:E3:27": "TP-Link",
-	"70:4F:57": "TP-Link",
-	"84:16:F9": "TP-Link",
-	"98:DA:C4": "TP-Link",
-	"A8:42:A1": "TP-Link",
-	"B0:BE:76": "TP-Link",
-	"C0:25:E9": "TP-Link",
-	"D8:07:B6": "TP-Link",
-	"E8:94:F6": "TP-Link",
-	"F4:F2:6D": "TP-Link",
-	"04:92:26": "ASUS",
-	"08:60:6E": "ASUS",
-	"10:C3:7B": "ASUS",
-	"1C:87:2C": "ASUS",
-	"2C:56:DC": "ASUS",
-	"38:D5:47": "ASUS",
-	"40:B0:76": "ASUS",
-	"50:46:5D": "ASUS",
-	"60:45:CB": "ASUS",
-	"74:D0:2B": "ASUS",
-	"AC:22:0B": "ASUS",
-	"BC:AE:C5": "ASUS",
-	"D8:50:E6": "ASUS",
-	"F4:6D:04": "ASUS",
-	"00:0C:42": "MikroTik",
-	"08:55:31": "MikroTik",
-	"18:FD:74": "MikroTik",
-	"2C:C8:1B": "MikroTik",
-	"48:8F:5A": "MikroTik",
-	"4C:5E:0C": "MikroTik",
-	"64:D1:54": "MikroTik",
-	"6C:3B:6B": "MikroTik",
-	"74:4D:28": "MikroTik",
-	"B8:69:F4": "MikroTik",
-	"CC:2D:E0": "MikroTik",
-	"D4:01:C3": "MikroTik",
-	"E4:8D:8C": "MikroTik",
-	"00:15:6D": "Ubiquiti",
-	"00:27:22": "Ubiquiti",
-	"04:18:D6": "Ubiquiti",
-	"18:E8:29": "Ubiquiti",
-	"24:5A:4C": "Ubiquiti",
-	"44:D9:E7": "Ubiquiti",
-	"68:72:51": "Ubiquiti",
-	"74:83:C2": "Ubiquiti",
-	"78:8A:20": "Ubiquiti",
-	"80:2A:A8": "Ubiquiti",
-	"B4:FB:E4": "Ubiquiti",
-	"DC:9F:DB": "Ubiquiti",
-	"E0:63:DA": "Ubiquiti",
-	"F0:9F:C2": "Ubiquiti",
-	"FC:EC:DA": "Ubiquiti",
-	"00:11:32": "Synology",
-	"90:09:D0": "Synology",
-	"00:08:9B": "QNAP",
-	"24:5E:BE": "QNAP",
-	"B8:27:EB": "Raspberry Pi",
-	"D8:3A:DD": "Raspberry Pi",
-	"DC:A6:32": "Raspberry Pi",
-	"E4:5F:01": "Raspberry Pi",
-	"24:0A:C4": "Espressif",
-	"30:AE:A4": "Espressif",
-	"3C:71:BF": "Espressif",
-	"40:F5:20": "Espressif",
-	"7C:DF:A1": "Espressif",
-	"84:CC:A8": "Espressif",
-	"94:B9:7E": "Espressif",
-	"A4:CF:12": "Espressif",
-	"B4:E6:2D": "Espressif",
-	"C8:2B:96": "Espressif",
-	"CC:50:E3": "Espressif",
-	"DC:4F:22": "Espressif",
-	"EC:FA:BC": "Espressif",
-	"10:D5:61": "Tuya",
-	"50:8A:06": "Tuya",
-	"70:89:76": "Tuya",
-	"D8:F1:5B": "Espressif",
-	"00:1C:14": "VMware",
-	"00:16:3E": "Xen",
-	"02:42:AC": "Docker",
-	"8C:8D:28": "Intel",
-	"D8:F8:83": "Intel",
-	"1C:1B:0D": "Realtek",
-	"52:54:4C": "Realtek",
-	"00:1D:60": "ASUS",
-	"10:BF:48": "ASUS",
-	"30:5A:3A": "ASUS",
-	"38:2C:4A": "ASUS",
-	"AC:9E:17": "ASUS",
-	"B0:6E:BF": "ASUS",
-	"D4:5D:64": "ASUS",
-	"F0:2F:74": "ASUS",
-	"04:D9:F5": "ASUS",
-	"34:97:F6": "ASUS",
-	"50:EB:F6": "ASUS",
-	"18:31:BF": "ASUS",
-	"70:8B:CD": "ASUS",
-	"1C:3B:F3": "TP-Link",
-	"54:AF:97": "TP-Link",
-	"60:32:B1": "TP-Link",
-	"AC:84:C6": "TP-Link",
-	"B0:95:75": "TP-Link",
-	"C0:06:C3": "TP-Link",
-	"E4:C3:2A": "TP-Link",
-	"00:18:01": "Netgear",
-	"20:4E:7F": "Netgear",
-	"28:C6:8E": "Netgear",
-	"44:94:FC": "Netgear",
-	"A0:04:60": "Netgear",
-	"C4:04:15": "Netgear",
-	"00:1B:11": "D-Link",
-	"1C:7E:E5": "D-Link",
-	"28:10:7B": "D-Link",
-	"C8:BE:19": "D-Link",
-	"00:1E:58": "D-Link",
-	"88:36:6C": "EFM Networks",
-	"00:26:66": "EFM Networks",
-	"00:08:9F": "EFM Networks",
+	return ieeeOUIVendors
 }
 
 // LookupMACVendor resolves the IEEE OUI hardware vendor for mac and reports
@@ -469,62 +82,461 @@ func LookupMACVendor(mac net.HardwareAddr) (vendor string, isRandomized bool) {
 		return "", false
 	}
 
-	// Locally administered bit (bit 1 of byte 0) with unicast bit cleared.
-	isRandomized = mac[0]&0x02 != 0 && mac[0]&0x01 == 0
-
-	prefix := strings.ToUpper(net.HardwareAddr(mac[:3]).String())
-	if v, ok := ouiVendors[prefix]; ok {
-		return v, isRandomized
+	key := [3]byte{mac[0], mac[1], mac[2]}
+	if v, ok := ouiOverrides[key]; ok {
+		return v, false
 	}
 
-	return "", isRandomized
+	// Locally administered bit (bit 1 of byte 0) with unicast bit cleared.
+	isRandomized = mac[0]&0x02 != 0 && mac[0]&0x01 == 0
+	if isRandomized {
+		return "", true
+	}
+
+	if v, ok := loadIEEEOUI()[key]; ok {
+		return v, false
+	}
+
+	return "", false
+}
+
+// ResolveAppleModel maps raw Apple mDNS/AirPlay model strings (such as
+// "iPhone16,2" or "MacBookPro18,1") into a human-friendly model name and a
+// normalized device type tag.
+func ResolveAppleModel(raw string) (friendlyModel, deviceType string) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", ""
+	}
+
+	lower := strings.ToLower(s)
+	switch {
+	case strings.HasPrefix(lower, "iphone"):
+		if m, ok := appleIPhoneModels[lower]; ok {
+			return m, "phone"
+		}
+
+		return "iPhone", "phone"
+	case strings.HasPrefix(lower, "ipad"):
+		return "iPad", "tablet"
+	case strings.HasPrefix(lower, "macbookpro"):
+		return "MacBook Pro", "laptop"
+	case strings.HasPrefix(lower, "macbookair"):
+		return "MacBook Air", "laptop"
+	case strings.HasPrefix(lower, "macbook"):
+		return "MacBook", "laptop"
+	case strings.HasPrefix(lower, "imac"):
+		return "iMac", "desktop"
+	case strings.HasPrefix(lower, "macmini"):
+		return "Mac mini", "desktop"
+	case strings.HasPrefix(lower, "macstudio"):
+		return "Mac Studio", "desktop"
+	case strings.HasPrefix(lower, "macpro"):
+		return "Mac Pro", "desktop"
+	case strings.HasPrefix(lower, "appletv"):
+		return "Apple TV", "tv"
+	case strings.HasPrefix(lower, "audioaccessory"):
+		return "HomePod", "iot"
+	case strings.HasPrefix(lower, "watch"):
+		return "Apple Watch", "phone"
+	default:
+		return "", ""
+	}
+}
+
+var appleIPhoneModels = map[string]string{
+	"iphone12,1": "iPhone 11",
+	"iphone12,3": "iPhone 11 Pro",
+	"iphone12,5": "iPhone 11 Pro Max",
+	"iphone12,8": "iPhone SE",
+	"iphone13,1": "iPhone 12 mini",
+	"iphone13,2": "iPhone 12",
+	"iphone13,3": "iPhone 12 Pro",
+	"iphone13,4": "iPhone 12 Pro Max",
+	"iphone14,2": "iPhone 13 Pro",
+	"iphone14,3": "iPhone 13 Pro Max",
+	"iphone14,4": "iPhone 13 mini",
+	"iphone14,5": "iPhone 13",
+	"iphone14,6": "iPhone SE (3rd gen)",
+	"iphone14,7": "iPhone 14",
+	"iphone14,8": "iPhone 14 Plus",
+	"iphone15,2": "iPhone 14 Pro",
+	"iphone15,3": "iPhone 14 Pro Max",
+	"iphone15,4": "iPhone 15",
+	"iphone15,5": "iPhone 15 Plus",
+	"iphone16,1": "iPhone 15 Pro",
+	"iphone16,2": "iPhone 15 Pro Max",
+	"iphone17,1": "iPhone 16 Pro",
+	"iphone17,2": "iPhone 16 Pro Max",
+	"iphone17,3": "iPhone 16",
+	"iphone17,4": "iPhone 16 Plus",
+	"iphone17,5": "iPhone 16e",
+}
+
+// InferVendorFromName infers a canonical hardware brand name from a device
+// hostname and/or model string.  This is especially useful when phones or
+// laptops use randomized/private MACs or sit behind Docker/routed hops.
+func InferVendorFromName(name, model string) string {
+	combined := strings.ToLower(strings.TrimSpace(name + " " + model))
+	if combined == "" {
+		return ""
+	}
+
+	tokens := splitAlnumTokens(combined)
+
+	switch {
+	case hasAnySubstring(combined, "iphone", "ipad", "ipod", "macbook", "imac", "macmini", "macstudio", "appletv", "homepod") ||
+		hasAnyExactToken(tokens, "apple", "mac", "mbp", "mba") ||
+		hasTokenSequence(tokens, "mac", "mini") ||
+		hasTokenSequence(tokens, "mac", "studio") ||
+		hasTokenSequence(tokens, "mac", "pro") ||
+		hasTokenSequence(tokens, "apple", "tv"):
+		return "Apple"
+	case hasAnySubstring(combined, "samsung", "galaxy", "tizen") ||
+		hasSamsungModelPrefix(tokens):
+		return "Samsung"
+	case hasAnySubstring(combined, "xiaomi", "redmi", "poco", "mibox", "mitv", "mi-box") ||
+		hasAnyPrefixToken(tokens, "mi-", "redmi") ||
+		hasTokenSequence(tokens, "mi", "box") ||
+		hasTokenSequence(tokens, "mi", "tv"):
+		return "Xiaomi"
+	case hasAnyExactToken(tokens, "oppo") || hasOPPOOrRealmeCode(tokens, "cph"):
+		return "OPPO"
+	case hasAnyExactToken(tokens, "vivo") || hasAlphaNumCodePrefix(tokens, "vivo"):
+		return "Vivo"
+	case hasAnyExactToken(tokens, "realme") || hasOPPOOrRealmeCode(tokens, "rmx"):
+		return "Realme"
+	case hasAnySubstring(combined, "oneplus"):
+		return "OnePlus"
+	case hasAnySubstring(combined, "huawei", "matepad", "matebook"):
+		return "Huawei"
+	case hasAnyExactToken(tokens, "honor"):
+		return "Honor"
+	case hasAnySubstring(combined, "pixel", "chromecast", "google"):
+		return "Google"
+	case hasAnySubstring(combined, "thinkpad", "ideapad", "legion", "lenovo"):
+		return "Lenovo"
+	case hasAnySubstring(combined, "asuswrt", "zenbook", "vivobook", "rt-ax", "rt-ac", "gt-ax", "zenwifi") ||
+		hasAnyExactToken(tokens, "asus", "rog") ||
+		hasAnyPrefixToken(tokens, "asus"):
+		return "ASUS"
+	case hasAnySubstring(combined, "optiplex", "inspiron", "alienware") ||
+		hasAnyExactToken(tokens, "dell", "xps", "latitude"):
+		return "Dell"
+	case hasAnySubstring(combined, "elitebook", "probook", "laserjet", "deskjet", "officejet") ||
+		hasAnyExactToken(tokens, "hp", "pavilion"):
+		return "HP"
+	case hasAnyExactToken(tokens, "acer", "predator", "nitro", "aspire"):
+		return "Acer"
+	case hasAnyExactToken(tokens, "msi"):
+		return "MSI"
+	case hasAnyExactToken(tokens, "surface", "xbox"):
+		return "Microsoft"
+	case hasAnySubstring(combined, "playstation", "bravia") ||
+		hasAnyExactToken(tokens, "sony", "ps4", "ps5"):
+		return "Sony"
+	case hasAnySubstring(combined, "lgwebos", "webos") ||
+		hasAnyExactToken(tokens, "lg"):
+		return "LG"
+	case hasAnySubstring(combined, "nintendo"):
+		return "Nintendo"
+	case hasAnySubstring(combined, "synology", "diskstation", "rackstation", "xpenology"):
+		return "Synology"
+	case hasAnySubstring(combined, "qnap"):
+		return "QNAP"
+	case hasAnySubstring(combined, "mikrotik"):
+		return "MikroTik"
+	case hasAnySubstring(combined, "ubiquiti", "unifi"):
+		return "Ubiquiti"
+	case hasAnySubstring(combined, "tp-link", "tplink") ||
+		hasAnyExactToken(tokens, "archer", "deco", "tapo", "kasa"):
+		return "TP-Link"
+	case hasAnySubstring(combined, "netgear") || hasAnyExactToken(tokens, "orbi", "nighthawk"):
+		return "Netgear"
+	case hasAnySubstring(combined, "d-link", "dlink"):
+		return "D-Link"
+	case hasAnySubstring(combined, "linksys"):
+		return "Linksys"
+	case hasAnyExactToken(tokens, "cisco"):
+		return "Cisco"
+	case hasAnySubstring(combined, "draytek"):
+		return "DrayTek"
+	case hasAnyExactToken(tokens, "tenda"):
+		return "Tenda"
+	case hasAnySubstring(combined, "totolink"):
+		return "Totolink"
+	case hasAnySubstring(combined, "ruijie", "reyee"):
+		return "Ruijie"
+	case hasAnyExactToken(tokens, "zte"):
+		return "ZTE"
+	case hasAnySubstring(combined, "fiberhome"):
+		return "FiberHome"
+	case hasAnyExactToken(tokens, "vnpt"):
+		return "VNPT Technology"
+	case hasAnyExactToken(tokens, "fpt"):
+		return "FPT"
+	case hasAnyExactToken(tokens, "viettel"):
+		return "Viettel"
+	case hasAnySubstring(combined, "hikvision"):
+		return "Hikvision"
+	case hasAnySubstring(combined, "ezviz"):
+		return "Ezviz"
+	case hasAnySubstring(combined, "dahua"):
+		return "Dahua"
+	case hasAnyExactToken(tokens, "imou"):
+		return "Imou"
+	case hasAnySubstring(combined, "espressif", "esp32", "esp8266", "esp-") || hasAnyExactToken(tokens, "esp"):
+		return "Espressif"
+	case hasAnyExactToken(tokens, "tuya"):
+		return "Tuya"
+	case hasAnyExactToken(tokens, "sonoff"):
+		return "Sonoff"
+	case hasAnyExactToken(tokens, "shelly"):
+		return "Shelly"
+	case hasAnyExactToken(tokens, "aqara"):
+		return "Aqara"
+	case hasAnySubstring(combined, "roborock"):
+		return "Roborock"
+	case hasAnyExactToken(tokens, "epson"):
+		return "Epson"
+	case hasAnyExactToken(tokens, "canon"):
+		return "Canon"
+	case hasAnyExactToken(tokens, "brother"):
+		return "Brother"
+	case hasAnySubstring(combined, "raspberry", "raspberrypi"):
+		return "Raspberry Pi"
+	case hasAnySubstring(combined, "vmware"):
+		return "VMware"
+	case hasAnySubstring(combined, "virtualbox"):
+		return "VirtualBox"
+	case hasAnySubstring(combined, "proxmox"):
+		return "Proxmox"
+	case hasAnyExactToken(tokens, "docker"):
+		return "Docker"
+	default:
+		return ""
+	}
 }
 
 // InferDeviceType infers a normalized device category icon tag from hostname
 // and hardware vendor hints.
 func InferDeviceType(name, vendor string) string {
-	combined := strings.ToLower(strings.TrimSpace(name + " " + vendor))
+	return InferDeviceTypeWithHints(name, vendor, "", "")
+}
+
+// InferDeviceTypeWithHints infers a normalized device category icon tag using
+// hostname, hardware vendor, model, and explicit protocol hints (e.g. from
+// mDNS DNS-SD service announcements).
+func InferDeviceTypeWithHints(name, vendor, model, hint string) string {
+	switch strings.ToLower(strings.TrimSpace(hint)) {
+	case "phone", "tablet", "laptop", "desktop", "tv", "console", "nas", "vm", "router", "camera", "printer", "iot", "server":
+		return strings.ToLower(strings.TrimSpace(hint))
+	}
+
+	if _, appleType := ResolveAppleModel(model); appleType != "" {
+		return appleType
+	}
+	if _, appleType := ResolveAppleModel(name); appleType != "" {
+		return appleType
+	}
+
+	combined := strings.ToLower(strings.TrimSpace(strings.Join([]string{model, name, vendor}, " ")))
 	if combined == "" {
 		return ""
 	}
 
+	tokens := splitAlnumTokens(combined)
+
 	switch {
-	case hasAnyToken(combined, "iphone", "galaxy", "pixel", "redmi", "poco", "oneplus", "oppo", "vivo", "realme", "android", "phone", "mobile"):
+	// Explicit phone indicators.
+	case hasAnySubstring(combined, "iphone", "galaxy", "pixel", "redmi", "poco", "oneplus", "realme", "android", "smartphone") ||
+		hasAnyExactToken(tokens, "phone", "mobile", "oppo", "vivo", "honor", "tecno", "watch") ||
+		hasSamsungModelPrefix(tokens) ||
+		hasOPPOOrRealmeCode(tokens, "cph") ||
+		hasOPPOOrRealmeCode(tokens, "rmx"):
 		return "phone"
-	case hasAnyToken(combined, "ipad", "tablet", "tab-", "matepad", "kindle"):
+
+	// Tablets.
+	case hasAnySubstring(combined, "ipad", "tablet", "matepad", "kindle", "galaxytab") ||
+		hasAnyExactToken(tokens, "tab") ||
+		hasTokenSequence(tokens, "galaxy", "tab"):
 		return "tablet"
-	case hasAnyToken(combined, "macbook", "mbp", "mba", "laptop", "thinkpad", "ideapad", "zenbook", "vivobook", "xps", "latitude", "inspiron", "notebook", "surface"):
+
+	// Laptops & notebooks.
+	case hasAnySubstring(combined, "macbook", "thinkpad", "ideapad", "zenbook", "vivobook", "elitebook", "probook", "latitude", "inspiron", "matebook", "notebook", "surface") ||
+		hasAnyExactToken(tokens, "laptop", "mbp", "mba", "xps"):
 		return "laptop"
-	case hasAnyToken(combined, "imac", "mac-mini", "macmini", "mac-studio", "desktop", "workstation", "windows", "pc-", "-pc"):
+
+	// Desktop PCs & workstations (check "pc" at token boundary).
+	case hasAnySubstring(combined, "imac", "macmini", "macstudio", "workstation", "optiplex") ||
+		hasTokenSequence(tokens, "mac", "mini") ||
+		hasTokenSequence(tokens, "mac", "studio") ||
+		hasAnyExactToken(tokens, "desktop", "pc", "windows", "minipc", "nuc"):
 		return "desktop"
-	case hasAnyToken(combined, "apple-tv", "appletv", "chromecast", "bravia", "webos", "lgwebos", "tizen", "roku", "firetv", "firestick", "mibox", "mi-box", "nvidia-shield", "hisense", "tcl", "smarttv", "smart-tv", "tv"):
+
+	// Smart TVs & streaming boxes.
+	case hasAnySubstring(combined, "appletv", "chromecast", "bravia", "lgwebos", "webos", "tizen", "roku", "firetv", "firestick", "mibox", "smarttv", "google-tv", "googletv", "hisense", "vizio") ||
+		hasTokenSequence(tokens, "apple", "tv") ||
+		hasTokenSequence(tokens, "mi", "tv") ||
+		hasTokenSequence(tokens, "mi", "box") ||
+		hasTokenSequence(tokens, "nvidia", "shield") ||
+		hasTokenSequence(tokens, "smart", "tv") ||
+		hasAnyExactToken(tokens, "tv", "tcl"):
 		return "tv"
-	case hasAnyToken(combined, "ps4", "ps5", "playstation", "xbox", "nintendo", "steamdeck"):
+
+	// Game consoles.
+	case hasAnySubstring(combined, "playstation", "xbox", "nintendo", "steamdeck") ||
+		hasAnyExactToken(tokens, "ps4", "ps5"):
 		return "console"
-	case hasAnyToken(combined, "synology", "xpenology", "qnap", "truenas", "unraid", "nas", "diskstation"):
+
+	// NAS systems.
+	case hasAnySubstring(combined, "synology", "xpenology", "qnap", "truenas", "unraid", "diskstation", "rackstation", "asustor", "terramaster") ||
+		hasAnyExactToken(tokens, "nas"):
 		return "nas"
-	case hasAnyToken(combined, "vmware", "virtualbox", "qemu", "kvm", "hyper-v", "proxmox", "pve", "esxi", "docker", "kubernetes"):
+
+	// Virtual machines & containers.
+	case hasAnySubstring(combined, "vmware", "virtualbox", "proxmox", "kubernetes", "parallels") ||
+		hasAnyExactToken(tokens, "vm", "qemu", "kvm", "hyper-v", "hyperv", "pve", "esxi", "docker", "xen"):
 		return "vm"
-	case hasAnyToken(combined, "router", "gateway", "openwrt", "mikrotik", "ubiquiti", "unifi", "tp-link", "archer", "deco", "orbi", "eero", "netgear", "d-link", "draytek", "asuswrt", "rt-ax", "zte", "fritz", "efm"):
+
+	// Cameras & NVR.
+	case hasAnySubstring(combined, "hikvision", "dahua", "ezviz", "reolink", "tapo-cam") ||
+		hasAnyExactToken(tokens, "camera", "cam", "imou", "ipcam", "nvr", "dvr", "cctv"):
+		return "camera"
+
+	// Printers & scanners.
+	case hasAnySubstring(combined, "laserjet", "deskjet", "officejet", "inkjet") ||
+		hasAnyExactToken(tokens, "printer", "epson", "canon", "brother", "xerox", "ricoh", "kyocera"):
+		return "printer"
+
+	// Routers, ONTs, access points, firewalls.
+	case hasAnySubstring(combined, "router", "gateway", "openwrt", "mikrotik", "ubiquiti", "unifi", "tp-link", "tplink", "mercusys", "totolink", "ruijie", "reyee", "netgear", "d-link", "dlink", "linksys", "draytek", "asuswrt", "vnpt", "fiberhome", "pfsense", "opnsense", "rt-ax", "rt-ac", "gt-ax", "zenwifi") ||
+		hasAnyExactToken(tokens, "archer", "deco", "orbi", "eero", "tenda", "zte", "fritz", "fritzbox", "efm", "cisco", "aruba", "ruckus", "avm", "ont", "ap", "wifi"):
 		return "router"
-	case hasAnyToken(combined, "espressif", "tuya", "sonoff", "shelly", "tapo", "kasa", "ezviz", "hikvision", "dahua", "imou", "aqara", "yeelight", "roborock", "dreame", "esp32", "esp8266", "esp-", "homekit", "homepod", "camera", "cam-", "printer", "epson", "canon", "brother", "echo", "alexa", "amazon"):
+
+	// IoT & smart home devices.
+	case hasAnySubstring(combined, "espressif", "esp32", "esp8266", "esp-", "homekit", "homepod", "roborock", "yeelight", "philips", "alexa", "amazon") ||
+		hasAnyExactToken(tokens, "tuya", "sonoff", "shelly", "tapo", "kasa", "aqara", "dreame", "esp", "iot", "echo", "ring", "wyze"):
 		return "iot"
-	case hasAnyToken(combined, "raspberry", "ubuntu", "debian", "server", "homelab", "linux"):
+
+	// Servers & homelab hosts.
+	case hasAnySubstring(combined, "raspberry", "supermicro", "homelab") ||
+		hasAnyExactToken(tokens, "server", "ubuntu", "debian", "alpine", "linux", "freebsd"):
 		return "server"
-	case hasAnyToken(combined, "apple", "watch"):
+
+	// Conservative vendor-only fallbacks when no model/name cues matched.
+	case hasAnyExactToken(tokens, "apple"):
 		return "phone"
-	case hasAnyToken(combined, "samsung", "xiaomi", "huawei"):
+	case hasAnyExactToken(tokens, "samsung", "xiaomi", "huawei"):
 		return "phone"
-	case hasAnyToken(combined, "dell", "hp", "lenovo", "asus", "msi", "intel", "realtek", "microsoft"):
+	case hasAnyExactToken(tokens, "dell", "hp", "lenovo", "asus", "acer", "msi", "intel", "realtek", "microsoft", "mediatek", "qualcomm", "broadcom"):
 		return "laptop"
 	default:
 		return ""
 	}
 }
 
-func hasAnyToken(s string, tokens ...string) bool {
-	for _, t := range tokens {
-		if strings.Contains(s, t) {
+func splitAlnumTokens(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool {
+		return !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'))
+	})
+}
+
+func hasAnyExactToken(tokens []string, candidates ...string) bool {
+	for _, tok := range tokens {
+		for _, cand := range candidates {
+			if tok == cand {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+func hasAnyPrefixToken(tokens []string, prefixes ...string) bool {
+	for _, tok := range tokens {
+		for _, p := range prefixes {
+			// Support both dashed prefixes in raw names and split prefixes.
+			pClean := strings.ReplaceAll(p, "-", "")
+			if strings.HasPrefix(tok, pClean) && len(tok) > len(pClean) {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+func hasTokenSequence(tokens []string, seq ...string) bool {
+	if len(seq) == 0 || len(tokens) < len(seq) {
+		return false
+	}
+	for i := 0; i <= len(tokens)-len(seq); i++ {
+		matched := true
+		for j := range seq {
+			if tokens[i+j] != seq[j] {
+				matched = false
+
+				break
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+
+	return false
+}
+
+func hasAnySubstring(s string, subs ...string) bool {
+	for _, sub := range subs {
+		if strings.Contains(s, sub) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func hasSamsungModelPrefix(tokens []string) bool {
+	for i, tok := range tokens {
+		if tok == "sm" && i+1 < len(tokens) {
+			next := tokens[i+1]
+			if len(next) >= 4 && strings.ContainsRune("sgafmntpx", rune(next[0])) {
+				if _, err := strconv.Atoi(next[1:3]); err == nil {
+					return true
+				}
+			}
+		}
+		if strings.HasPrefix(tok, "sm") && len(tok) >= 6 {
+			sub := tok[2:]
+			if strings.ContainsRune("sgafmntpx", rune(sub[0])) {
+				if _, err := strconv.Atoi(sub[1:3]); err == nil {
+					return true
+				}
+			}
+		}
+	}
+
+	return false
+}
+
+func hasOPPOOrRealmeCode(tokens []string, prefix string) bool {
+	for _, tok := range tokens {
+		if strings.HasPrefix(tok, prefix) && len(tok) == len(prefix)+4 {
+			if _, err := strconv.Atoi(tok[len(prefix):]); err == nil {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+func hasAlphaNumCodePrefix(tokens []string, prefix string) bool {
+	for _, tok := range tokens {
+		if strings.HasPrefix(tok, prefix) && len(tok) > len(prefix) {
 			return true
 		}
 	}

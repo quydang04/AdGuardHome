@@ -290,7 +290,11 @@ func (s *Storage) addFromSystemARP(ctx context.Context) {
 	s.runtimeIndex.clearSource(src)
 
 	for _, n := range ns {
-		rc := s.runtimeIndex.setInfo(n.IP, src, []string{n.Name})
+		ip := n.IP.Unmap()
+		if !ip.IsValid() {
+			continue
+		}
+		rc := s.runtimeIndex.setInfo(ip, src, []string{n.Name})
 		rc.setMAC(n.MAC)
 	}
 
@@ -317,14 +321,54 @@ func isVirtualContainerInterface(name string) bool {
 		strings.HasPrefix(n, "virbr")
 }
 
-// addLocalHostInterfaces populates the host's own active LAN interface IPs
-// with the OS hostname and NIC MAC address so local traffic appears identified.
-func (s *Storage) addLocalHostInterfaces() {
-	hostname, err := os.Hostname()
-	if err != nil {
-		hostname = ""
+func isRunningInContainer() bool {
+	if v := strings.TrimSpace(os.Getenv("ADGUARD_HOME_DOCKER")); v == "1" || strings.EqualFold(v, "true") {
+		return true
 	}
-	inDocker := os.Getenv("ADGUARD_HOME_DOCKER") != ""
+	if _, err := os.Stat("/.dockerenv"); err == nil {
+		return true
+	}
+	if _, err := os.Stat("/run/.containerenv"); err == nil {
+		return true
+	}
+
+	return false
+}
+
+func resolveLocalHostname(inContainer bool) string {
+	if inContainer {
+		for _, env := range []string{"HOST_HOSTNAME", "HOSTNAME_OVERRIDE"} {
+			if v := cleanHostname(os.Getenv(env), netip.Addr{}); v != "" {
+				return v
+			}
+		}
+		for _, p := range []string{"/host/etc/hostname", "/etc/host_hostname"} {
+			if data, err := os.ReadFile(p); err == nil {
+				if v := cleanHostname(string(data), netip.Addr{}); v != "" {
+					return v
+				}
+			}
+		}
+	}
+
+	h, err := os.Hostname()
+	if err != nil {
+		return ""
+	}
+
+	return cleanHostname(h, netip.Addr{})
+}
+
+func isDockerVirtualMAC(mac net.HardwareAddr) bool {
+	return len(mac) >= 3 && mac[0] == 0x02 && mac[1] == 0x42 && mac[2] == 0xAC
+}
+
+// addLocalHostInterfaces populates the host's own active LAN interface IPs
+// with the OS (or Docker host) hostname and NIC MAC address so local traffic
+// appears identified.
+func (s *Storage) addLocalHostInterfaces() {
+	inContainer := isRunningInContainer()
+	hostname := resolveLocalHostname(inContainer)
 
 	ifaces, err := net.Interfaces()
 	if err != nil {
@@ -333,6 +377,9 @@ func (s *Storage) addLocalHostInterfaces() {
 
 	for _, iface := range ifaces {
 		if iface.Flags&net.FlagUp == 0 || len(iface.HardwareAddr) == 0 || isVirtualContainerInterface(iface.Name) {
+			continue
+		}
+		if inContainer && isDockerVirtualMAC(iface.HardwareAddr) {
 			continue
 		}
 		addrs, err := iface.Addrs()
@@ -354,14 +401,12 @@ func (s *Storage) addLocalHostInterfaces() {
 			}
 			rc := s.runtimeIndex.client(addr)
 			if rc == nil {
-				if inDocker {
-					// Inside Docker bridge mode, os.Hostname() is the container ID hash,
-					// so don't pollute runtime clients with container hostnames.
+				if inContainer && hostname == "" {
 					continue
 				}
 				rc = s.runtimeIndex.setInfo(addr, SourceARP, []string{hostname})
-			} else if !inDocker {
-				if _, curHost := rc.Info(); curHost == "" && hostname != "" {
+			} else if hostname != "" {
+				if _, curHost := rc.Info(); curHost == "" {
 					rc = s.runtimeIndex.setInfo(addr, SourceARP, []string{hostname})
 				}
 			}
@@ -425,13 +470,17 @@ func (s *Storage) addFromHostsFile(ctx context.Context, hosts *hostsfile.Default
 	)
 }
 
-// type check
-var _ AddressUpdater = (*Storage)(nil)
+// type checks
+var (
+	_ AddressUpdater    = (*Storage)(nil)
+	_ DeviceInfoUpdater = (*Storage)(nil)
+)
 
 // UpdateAddress implements the [AddressUpdater] interface for *Storage
 func (s *Storage) UpdateAddress(ctx context.Context, ip netip.Addr, host string, info *whois.Info) {
+	ip = ip.Unmap()
 	// Common fast path optimization.
-	if host == "" && info == nil {
+	if !ip.IsValid() || (host == "" && info == nil) {
 		return
 	}
 
@@ -445,6 +494,40 @@ func (s *Storage) UpdateAddress(ctx context.Context, ip netip.Addr, host string,
 	if info != nil {
 		s.setWHOISInfo(ctx, ip, info)
 	}
+}
+
+// UpdateDeviceInfo implements the [DeviceInfoUpdater] interface for *Storage.
+func (s *Storage) UpdateDeviceInfo(ctx context.Context, ip netip.Addr, info DeviceInfo) {
+	ip = ip.Unmap()
+	if !ip.IsValid() || info.isEmpty() {
+		return
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	rc := s.runtimeIndex.client(ip)
+	if rc == nil {
+		rc = NewRuntime(ip)
+		s.runtimeIndex.add(rc)
+	}
+
+	rc.setDeviceInfo(info)
+	if rc.isEmpty() {
+		s.runtimeIndex.removeEmpty()
+
+		return
+	}
+
+	s.logger.DebugContext(
+		ctx,
+		"updated lan device metadata",
+		"ip", ip,
+		"host", info.Host,
+		"vendor", rc.EffectiveVendor(),
+		"model", rc.Model(),
+		"source", info.Source,
+	)
 }
 
 // UpdateDHCP updates [SourceDHCP] runtime client information.
@@ -652,15 +735,37 @@ func (s *Storage) Find(params *FindParams) (p *Persistent, ok bool) {
 	}
 }
 
+// macByIP returns the MAC address for addr from DHCP leases first, then from
+// ARP runtime clients.  s.mu must be held.
+func (s *Storage) macByIP(addr netip.Addr) (mac net.HardwareAddr) {
+	if !addr.IsValid() {
+		return nil
+	}
+
+	addr = addr.Unmap()
+	if foundMAC := s.dhcp.MACByIP(addr); len(foundMAC) > 0 {
+		return foundMAC
+	}
+
+	if rc := s.runtimeIndex.client(addr); rc != nil {
+		if foundMAC := rc.MAC(); len(foundMAC) > 0 {
+			return foundMAC
+		}
+	}
+
+	return nil
+}
+
 // findByIP finds persistent client by IP address.  s.mu is expected to be
 // locked.
 func (s *Storage) findByIP(addr netip.Addr) (p *Persistent, ok bool) {
+	addr = addr.Unmap()
 	p, ok = s.index.findByIP(addr)
 	if ok {
 		return p, true
 	}
 
-	foundMAC := s.dhcp.MACByIP(addr)
+	foundMAC := s.macByIP(addr)
 	if foundMAC != nil {
 		return s.index.findByMAC(foundMAC)
 	}
@@ -686,9 +791,12 @@ func (s *Storage) FindLoose(ip netip.Addr, id string) (p *Persistent, ok bool) {
 		return p.ShallowClone(), ok
 	}
 
-	foundMAC := s.dhcp.MACByIP(ip)
+	ip = ip.Unmap()
+	foundMAC := s.macByIP(ip)
 	if foundMAC != nil {
-		return s.index.findByMAC(foundMAC)
+		if c, found := s.index.findByMAC(foundMAC); found {
+			return c.ShallowClone(), true
+		}
 	}
 
 	p = s.index.findByIPWithoutZone(ip)
@@ -778,6 +886,11 @@ func (s *Storage) Size() (n int) {
 // ClientRuntime returns a copy of the saved runtime client by ip.  If no such
 // client exists, returns nil.
 func (s *Storage) ClientRuntime(ip netip.Addr) (rc *Runtime) {
+	ip = ip.Unmap()
+	if !ip.IsValid() {
+		return nil
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -861,16 +974,13 @@ func (s *Storage) ClearUpstreamCache() {
 // ClientID or client IP address, and applies it to the filtering settings.
 // setts must not be nil.
 func (s *Storage) ApplyClientFiltering(id string, addr netip.Addr, setts *filtering.Settings) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	addr = addr.Unmap()
 	c, ok := s.index.findByClientID(ClientID(id))
 	if !ok {
-		c, ok = s.index.findByIP(addr)
-	}
-
-	if !ok {
-		foundMAC := s.dhcp.MACByIP(addr)
-		if foundMAC != nil {
-			c, ok = s.index.findByMAC(foundMAC)
-		}
+		c, ok = s.findByIP(addr)
 	}
 
 	if !ok {

@@ -354,27 +354,70 @@ func (clients *clientsContainer) clientOrArtificial(
 
 	cli, ok := clients.storage.FindLoose(ip, id)
 	if ok {
-		var wi *whois.Info
+		var (
+			wi        *whois.Info
+			mac       string
+			vendor    string
+			model     string
+			rtDevType string
+			randMAC   bool
+		)
+		if len(cli.MACs) > 0 {
+			mac = cli.MACs[0].String()
+			vendor, randMAC = client.LookupMACVendor(cli.MACs[0])
+		}
 		if ip.IsValid() {
 			if rc := clients.storage.ClientRuntime(ip); rc != nil {
 				wi = rc.WHOIS()
+				model = rc.Model()
+				rtDevType = rc.DeviceType()
+				if mac == "" {
+					if hw := rc.MAC(); len(hw) > 0 {
+						mac = hw.String()
+						vendor = rc.Vendor()
+						randMAC = rc.IsRandomizedMAC()
+					}
+				}
+				if vendor == "" {
+					vendor = rc.EffectiveVendor()
+				}
 			}
 		}
+		if vendor == "" {
+			vendor = client.InferVendorFromName(cli.Name, model)
+		}
+		devType := client.InferDeviceTypeWithHints(cli.Name, vendor, model, rtDevType)
 
 		return &querylog.Client{
 			Name:           cli.Name,
 			WHOIS:          wi,
+			MAC:            mac,
+			Vendor:         vendor,
+			Model:          model,
+			DeviceType:     devType,
+			Source:         "persistent",
+			RandomizedMAC:  randMAC,
 			IgnoreQueryLog: cli.IgnoreQueryLog,
 		}, false
 	}
 
 	rc := clients.storage.ClientRuntime(ip)
 	if rc != nil {
-		_, host := rc.Info()
+		src, host := rc.Info()
+		var mac string
+		if hw := rc.MAC(); len(hw) > 0 {
+			mac = hw.String()
+		}
 
 		return &querylog.Client{
-			Name:  host,
-			WHOIS: rc.WHOIS(),
+			Name:          host,
+			WHOIS:         rc.WHOIS(),
+			MAC:           mac,
+			Vendor:        rc.EffectiveVendor(),
+			Model:         rc.Model(),
+			DeviceType:    rc.DeviceType(),
+			Source:        src.String(),
+			RandomizedMAC: rc.IsRandomizedMAC(),
 		}, false
 	}
 
@@ -412,8 +455,11 @@ func (clients *clientsContainer) shouldCountClient(ids []string) (y bool) {
 	return true
 }
 
-// type check
-var _ client.AddressUpdater = (*clientsContainer)(nil)
+// type checks
+var (
+	_ client.AddressUpdater    = (*clientsContainer)(nil)
+	_ client.DeviceInfoUpdater = (*clientsContainer)(nil)
+)
 
 // UpdateAddress implements the [client.AddressUpdater] interface for
 // *clientsContainer
@@ -424,6 +470,16 @@ func (clients *clientsContainer) UpdateAddress(
 	info *whois.Info,
 ) {
 	clients.storage.UpdateAddress(ctx, ip, host, info)
+}
+
+// UpdateDeviceInfo implements the [client.DeviceInfoUpdater] interface for
+// *clientsContainer.
+func (clients *clientsContainer) UpdateDeviceInfo(
+	ctx context.Context,
+	ip netip.Addr,
+	info client.DeviceInfo,
+) {
+	clients.storage.UpdateDeviceInfo(ctx, ip, info)
 }
 
 // close gracefully closes all the client-specific upstream configurations of
